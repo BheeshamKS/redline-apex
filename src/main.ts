@@ -215,7 +215,7 @@ async function boot(): Promise<void> {
       const existing = bikes[r.slot];
       if (existing && bikeColors[r.slot] === r.color) continue;
       if (existing) scene.remove(existing.root);
-      const bike = new BikeModel({ color: r.color });
+      const bike = new BikeModel({ color: r.color, number: String(r.slot + 1) });
       scene.add(bike.root);
       bikes[r.slot] = bike;
       bikeColors[r.slot] = r.color;

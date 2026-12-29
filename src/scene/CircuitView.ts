@@ -4,7 +4,6 @@ import {
   BufferAttribute,
   BufferGeometry,
   Color,
-  ConeGeometry,
   CylinderGeometry,
   DirectionalLight,
   DoubleSide,
@@ -13,7 +12,6 @@ import {
   Fog,
   Group,
   HemisphereLight,
-  IcosahedronGeometry,
   InstancedMesh,
   Matrix4,
   Mesh,
@@ -22,6 +20,7 @@ import {
   PMREMGenerator,
   PlaneGeometry,
   Quaternion,
+  RepeatWrapping,
   Scene,
   ShaderMaterial,
   Shape,
@@ -163,21 +162,6 @@ function hillNoise(x: number, z: number): number {
     0.3 * Math.sin(x * 0.0107 - z * 0.0089 + 0.4) +
     0.15 * Math.sin(x * 0.024 + z * 0.019 + 2.1)
   );
-}
-
-/** Add a vertex colour attribute (needed to merge differently coloured parts). */
-function paintGeo(geo: BufferGeometry, hex: number): BufferGeometry {
-  const g = geo.index ? geo.toNonIndexed() : geo.clone();
-  const c = new Color(hex);
-  const count = g.getAttribute('position').count;
-  const arr = new Float32Array(count * 3);
-  for (let i = 0; i < count; i++) {
-    arr[i * 3] = c.r;
-    arr[i * 3 + 1] = c.g;
-    arr[i * 3 + 2] = c.b;
-  }
-  g.setAttribute('color', new BufferAttribute(arr, 3));
-  return g;
 }
 
 function mergeAll(parts: BufferGeometry[]): BufferGeometry {
@@ -571,18 +555,19 @@ export class CircuitView {
 
   private buildTerrain(): void {
     const SIZE = 4800;
-    const SEG = 132;
+    const SEG = 150;
     const step = SIZE / SEG;
     const cx = this.centre.x;
     const cz = this.centre.z;
     const cols = SEG + 1;
     const positions = new Float32Array(cols * cols * 3);
     const colors = new Float32Array(cols * cols * 3);
+    const uvs = new Float32Array(cols * cols * 2);
     const indices: number[] = [];
-    const low = new Color(0x3f6434);
-    const mid = new Color(0x5c8442);
-    const dry = new Color(0x8a9757);
-    const far = new Color(0x4c6e55);
+    const low = new Color(0x6f8a5c);
+    const mid = new Color(0x93ab74);
+    const dry = new Color(0xb5ac7e);
+    const far = new Color(0x8aa38c);
     const tmp = new Color();
     for (let iz = 0; iz < cols; iz++) {
       for (let ix = 0; ix < cols; ix++) {
@@ -594,18 +579,21 @@ export class CircuitView {
         positions[k * 3] = x;
         positions[k * 3 + 1] = h;
         positions[k * 3 + 2] = z;
+        // Grass texture tiles every 24 m; the hint of scale comes from vertex colour only.
+        uvs[k * 2] = x / 24;
+        uvs[k * 2 + 1] = z / 24;
 
-        // Meadow colours: darker in hollows, sun-dried patches on crests, cooler greens far out.
+        // Meadow tints: darker in hollows, sun-dried patches on crests, cooler greens far out.
         const patch = 0.5 + 0.5 * Math.sin(x * 0.013 + 0.7) * Math.cos(z * 0.011 - 0.4);
+        const fine = 0.5 + 0.5 * Math.sin(x * 0.052 + 1.7) * Math.sin(z * 0.047 - 0.9);
         const crest = clamp((h - 2) / 34, 0, 1);
-        tmp.copy(low).lerp(mid, clamp(0.35 + patch * 0.65, 0, 1));
+        tmp.copy(low).lerp(mid, clamp(0.3 + patch * 0.6 + fine * 0.15, 0, 1));
         tmp.lerp(dry, smoothstep((crest - 0.45) * 2.2) * 0.55 * patch);
-        tmp.lerp(far, smoothstep((near.dist - 180) / 520) * 0.7);
-        // Meadow stripes far from the track add a sense of scale.
-        const stripe = 0.94 + 0.06 * Math.sin((x + z) * 0.02 + patch * 4);
-        colors[k * 3] = tmp.r * stripe;
-        colors[k * 3 + 1] = tmp.g * stripe;
-        colors[k * 3 + 2] = tmp.b * stripe;
+        tmp.lerp(far, smoothstep((near.dist - 200) / 560) * 0.7);
+        const shade = 0.92 + 0.08 * fine;
+        colors[k * 3] = tmp.r * shade;
+        colors[k * 3 + 1] = tmp.g * shade;
+        colors[k * 3 + 2] = tmp.b * shade;
       }
     }
     for (let iz = 0; iz < SEG; iz++) {
@@ -620,9 +608,20 @@ export class CircuitView {
     const geo = new BufferGeometry();
     geo.setAttribute('position', new BufferAttribute(positions, 3));
     geo.setAttribute('color', new BufferAttribute(colors, 3));
+    geo.setAttribute('uv', new BufferAttribute(uvs, 2));
     geo.setIndex(indices);
     geo.computeVertexNormals();
     const mat = new MeshStandardMaterial({ vertexColors: true, roughness: 1, metalness: 0 });
+    // Real grass-and-rock ground texture (Poly Haven, CC0) multiplied by the meadow tints.
+    const tex = new TextureLoader().load(`${ASSET_BASE}assets/textures/aerial_grass_rock_diff_1k.jpg`, (t) => {
+      t.colorSpace = SRGBColorSpace;
+      t.wrapS = RepeatWrapping;
+      t.wrapT = RepeatWrapping;
+      t.anisotropy = 8;
+      mat.map = t;
+      mat.needsUpdate = true;
+    });
+    void tex;
     const mesh = new Mesh(geo, mat);
     mesh.receiveShadow = false;
     mesh.matrixAutoUpdate = false;
@@ -632,41 +631,55 @@ export class CircuitView {
   private buildMountains(): void {
     const cx = this.centre.x;
     const cz = this.centre.z;
-    const SEG = 220;
-    // Rows: [radial offset from the ring base, height factor, colour, base radius jitter]
-    const rows: { r: number; h: number; color: number }[] = [
-      { r: 1850, h: 0, color: 0x3c5848 },
-      { r: 2000, h: 0.42, color: 0x4c6462 },
-      { r: 2150, h: 1.0, color: 0x6f8298 },
-      { r: 2320, h: 0.7, color: 0x536c82 },
-      { r: 2650, h: 0, color: 0x37526a },
+    const SEG = 260;
+    // Radial rows from the foot to the crest and back down: [radius, height factor].
+    const rows: Array<[number, number]> = [
+      [1700, 0],
+      [1880, 0.1],
+      [2040, 0.27],
+      [2190, 0.48],
+      [2330, 0.7],
+      [2460, 0.88],
+      [2570, 0.98],
+      [2700, 0.86],
+      [2860, 0.58],
+      [3020, 0.26],
+      [3200, 0],
     ];
     const cols = rows.length;
     const colCount = SEG + 1;
     const positions = new Float32Array(colCount * cols * 3);
     const colors = new Float32Array(colCount * cols * 3);
     const indices: number[] = [];
+    const foot = new Color(0x3b5649);
+    const slope = new Color(0x4c6679);
+    const rock = new Color(0x6c8095);
+    const snow = new Color(0xb9c6d6);
     const c = new Color();
-    const snow = new Color(0xc9d3e0);
 
     for (let i = 0; i < colCount; i++) {
       const a = (i / SEG) * Math.PI * 2;
-      // Periodic ridge profile (integer frequencies keep the ring seamless).
-      const peak =
-        120 +
-        190 * (0.5 + 0.5 * Math.sin(a * 3 + 0.6) * Math.sin(a * 5 - 0.9)) +
-        80 * (0.5 + 0.5 * Math.sin(a * 11 + 1.9)) +
-        34 * (0.5 + 0.5 * Math.sin(a * 27 + 0.4));
-      const jitter = 90 * Math.sin(a * 7 + 2.2) + 40 * Math.sin(a * 19 + 0.8);
+      // Periodic multi-octave ridge line (integer harmonics keep the ring seamless).
+      const n1 = 0.5 + 0.5 * Math.sin(a * 3 + 0.6) * Math.sin(a * 5 - 0.9);
+      const n2 = 0.5 + 0.5 * Math.sin(a * 8 + 1.9);
+      const n3 = 0.5 + 0.5 * Math.sin(a * 17 + 0.4);
+      const n4 = 0.5 + 0.5 * Math.sin(a * 31 + 2.1);
+      const peak = 140 + 175 * n1 + 100 * n2 + 58 * n3 + 26 * n4;
+      const jitter = 72 * Math.sin(a * 7 + 2.2) + 34 * Math.sin(a * 13 + 0.8);
       for (let r = 0; r < cols; r++) {
-        const row = rows[r];
-        const radius = row.r + jitter * (r === 0 || r === cols - 1 ? 0.4 : 1);
+        const [baseR, hf] = rows[r];
+        const mid = r === 0 || r === cols - 1 ? 0.35 : 1;
+        const radius = baseR + jitter * mid * (hf > 0 ? 1 : 0.5);
+        const y = -26 + hf * peak + 9 * hf * Math.sin(a * 23 + r * 1.3);
         const k = i * cols + r;
         positions[k * 3] = cx + Math.cos(a) * radius;
-        positions[k * 3 + 1] = -24 + row.h * peak;
+        positions[k * 3 + 1] = y;
         positions[k * 3 + 2] = cz + Math.sin(a) * radius;
-        c.setHex(row.color);
-        if (r === 2 && peak > 330) c.lerp(snow, smoothstep((peak - 330) / 120) * 0.65);
+        // Rock and meadow blend with altitude; high summits carry snow.
+        const alt = hf * peak;
+        c.copy(foot).lerp(slope, smoothstep((alt - 20) / 190));
+        c.lerp(rock, smoothstep((alt - 250) / 160));
+        if (alt > 395) c.lerp(snow, smoothstep((alt - 395) / 120) * 0.65);
         colors[k * 3] = c.r;
         colors[k * 3 + 1] = c.g;
         colors[k * 3 + 2] = c.b;
@@ -688,7 +701,6 @@ export class CircuitView {
       vertexColors: true,
       roughness: 1,
       metalness: 0,
-      flatShading: true,
       side: DoubleSide,
     });
     const mesh = new Mesh(geo, mat);
@@ -1155,19 +1167,58 @@ export class CircuitView {
     const c = this.circuit;
     const random = mulberry32(2024);
     const nearNeed = c.barrierOffset + 6;
-    const conifers: { x: number; y: number; z: number; s: number; r: number; tint: number }[] = [];
-    const broadleaf: { x: number; y: number; z: number; s: number; r: number; tint: number }[] = [];
+
+    // Photo-style tree cut-outs rendered from Poly Haven CC0 tree models (see CREDITS.md).
+    // Each entry: texture file, real height in metres, and the weight of how often it appears.
+    const TREE_KINDS = [
+      { file: 'fir_a', h: 14.5, weight: 22 },
+      { file: 'pine_a', h: 13.5, weight: 16 },
+      { file: 'fir_b', h: 10.5, weight: 12 },
+      { file: 'pine_b', h: 11, weight: 10 },
+      { file: 'broadleaf', h: 10, weight: 14 },
+      { file: 'island_a', h: 9.5, weight: 7 },
+      { file: 'island_c', h: 9, weight: 6 },
+      { file: 'jacaranda', h: 9, weight: 8 },
+      { file: 'island_b', h: 8.5, weight: 5 },
+    ] as const;
+    const BUSH_KINDS = [
+      { file: 'sapling_a', h: 4.6, weight: 22 },
+      { file: 'sapling_b', h: 3.6, weight: 20 },
+      { file: 'shrub_a', h: 2.0, weight: 24 },
+      { file: 'shrub_b', h: 1.5, weight: 18 },
+      { file: 'shrub_c', h: 1.25, weight: 16 },
+    ] as const;
+
+    interface Spot {
+      x: number;
+      y: number;
+      z: number;
+      s: number;
+      r: number;
+      tint: number;
+    }
+    const lists: Spot[][] = [...TREE_KINDS, ...BUSH_KINDS].map(() => []);
+    const totalWeight = (list: readonly { weight: number }[]): number => list.reduce((n, k) => n + k.weight, 0);
+    const pick = (list: readonly { weight: number }[]): number => {
+      let roll = random() * totalWeight(list);
+      for (let i = 0; i < list.length; i++) {
+        roll -= list[i].weight;
+        if (roll <= 0) return i;
+      }
+      return list.length - 1;
+    };
+
     const occupied = new Map<string, [number, number][]>();
     const cell = 9;
     const key = (x: number, z: number): string => `${Math.floor(x / cell)},${Math.floor(z / cell)}`;
-    const tooClose = (x: number, z: number): boolean => {
+    const tooClose = (x: number, z: number, minDist: number): boolean => {
       const cx = Math.floor(x / cell);
       const cz = Math.floor(z / cell);
       for (let ox = -1; ox <= 1; ox++) {
         for (let oz = -1; oz <= 1; oz++) {
           const list = occupied.get(`${cx + ox},${cz + oz}`);
           if (!list) continue;
-          for (const [tx, tz] of list) if (Math.hypot(tx - x, tz - z) < 5.2) return true;
+          for (const [tx, tz] of list) if (Math.hypot(tx - x, tz - z) < minDist) return true;
         }
       }
       return false;
@@ -1178,89 +1229,130 @@ export class CircuitView {
       if (list) list.push([x, z]);
       else occupied.set(k, [[x, z]]);
     };
-    const TARGET = 470;
+    const startClear = (near: NearestInfo): boolean => {
+      let ds = Math.abs(near.s - c.startS);
+      ds = Math.min(ds, c.length - ds);
+      return ds < 150 && Math.abs(near.d) < 80;
+    };
+    const groundY = (x: number, z: number, near: NearestInfo): number => {
+      const smp = c.samples[near.index];
+      return near.dist < c.barrierOffset + 15.4 ? smp.y - 0.06 : this.terrainHeight(x, z, near);
+    };
+
+    // --- Full-size trees: forest belts and tree lines around the circuit -----
+    const TREE_TARGET = 430;
+    let treeCount = 0;
     let guard = 0;
-    while (conifers.length + broadleaf.length < TARGET && guard < 26000) {
+    while (treeCount < TREE_TARGET && guard < 26000) {
       guard++;
       const a = random() * Math.PI * 2;
-      const dist = 26 + Math.pow(random(), 0.72) * 250;
-      const x = this.centre.x + Math.cos(a) * (dist + 190);
-      const z = this.centre.z + Math.sin(a) * (dist + 190);
+      const dist = 26 + Math.pow(random(), 0.72) * 255;
+      const x = this.centre.x + Math.cos(a) * (dist + 185);
+      const z = this.centre.z + Math.sin(a) * (dist + 185);
       const near = c.nearest(x, z);
       const d = near.dist;
-      if (d < nearNeed || d > 300) continue;
+      if (d < nearNeed || d > 310) continue;
       const smp = c.samples[near.index];
       // Keep the start complex, gravel traps and tight corners clear.
       if (d < 40 && (this.gravelMask[near.index] || Math.abs(smp.curvature) > 1 / 95)) continue;
-      let ds = Math.abs(near.s - c.startS);
-      ds = Math.min(ds, c.length - ds);
-      if (ds < 150 && Math.abs(near.d) < 80) continue;
+      if (startClear(near)) continue;
       // Forest patches with clearings.
       const forest = Math.sin(x * 0.011 + 1.1) * Math.sin(z * 0.013 - 0.6) + 0.35 * Math.sin(x * 0.031 - z * 0.027);
       if (d > 70 && forest < -0.05) continue;
-      if (d <= 70 && random() < 0.4) continue;
-      if (tooClose(x, z)) continue;
-      const y = d < c.barrierOffset + 15.4 ? smp.y - 0.06 : this.terrainHeight(x, z, near);
-      const scale = 0.85 + random() * 0.75;
-      const tree = { x, y: y - 0.12, z, s: scale, r: random() * Math.PI * 2, tint: 0.82 + random() * 0.3 };
+      if (d <= 70 && random() < 0.42) continue;
+      if (tooClose(x, z, 6.4)) continue;
       occupy(x, z);
-      if (random() < 0.58) conifers.push(tree);
-      else broadleaf.push(tree);
+      const y = groundY(x, z, near);
+      const kind = pick(TREE_KINDS);
+      lists[kind].push({
+        x,
+        y: y - 0.15,
+        z,
+        s: 0.82 + random() * 0.42,
+        r: random() * Math.PI * 2,
+        tint: 0.84 + random() * 0.24,
+      });
+      treeCount++;
     }
 
-    // Conifer geometry: trunk + three stacked cones, vertex coloured.
-    const trunk = (h: number, r0: number, r1: number): BufferGeometry =>
-      paintGeo(new CylinderGeometry(r0, r1, h, 6).translate(0, h / 2, 0), 0x5a4330);
-    const cone = (r: number, h: number, y: number, hex: number): BufferGeometry =>
-      paintGeo(new ConeGeometry(r, h, 8).translate(0, y, 0), hex);
-    const coniferGeo = mergeAll([
-      trunk(2.8, 0.16, 0.28),
-      cone(2.15, 3.3, 3.1, 0x1f4227),
-      cone(1.7, 2.9, 4.75, 0x285232),
-      cone(1.15, 2.5, 6.35, 0x335f3a),
-    ]);
-    // Broadleaf geometry: trunk + clustered rounded crown.
-    const blob = (r: number, x: number, y: number, z: number, hex: number): BufferGeometry =>
-      paintGeo(new IcosahedronGeometry(r, 1).translate(x, y, z), hex);
-    const broadGeo = mergeAll([
-      trunk(3.0, 0.2, 0.34),
-      blob(2.0, 0, 4.4, 0, 0x2c5a2f),
-      blob(1.5, 1.25, 3.75, 0.5, 0x376a36),
-      blob(1.4, -1.1, 3.9, -0.6, 0x244f2b),
-      blob(1.3, 0.2, 5.5, -0.3, 0x3f753c),
-    ]);
+    // --- Saplings and shrubs: low cover just outside the barriers -----------
+    const BUSH_TARGET = 170;
+    let bushCount = 0;
+    guard = 0;
+    while (bushCount < BUSH_TARGET && guard < 12000) {
+      guard++;
+      const a = random() * Math.PI * 2;
+      const dist = random() * 200;
+      const x = this.centre.x + Math.cos(a) * (dist + 150);
+      const z = this.centre.z + Math.sin(a) * (dist + 150);
+      const near = c.nearest(x, z);
+      const d = near.dist;
+      if (d < c.barrierOffset + 2.2 || d > 62) continue;
+      if (this.gravelMask[near.index] && d < 32) continue;
+      const smp = c.samples[near.index];
+      if (d < 26 && Math.abs(smp.curvature) > 1 / 95 && d < 22) continue;
+      if (startClear(near)) continue;
+      if (tooClose(x, z, 3.4)) continue;
+      occupy(x, z);
+      const y = groundY(x, z, near);
+      const kind = TREE_KINDS.length + pick(BUSH_KINDS);
+      lists[kind].push({
+        x,
+        y: y - 0.08,
+        z,
+        s: 0.8 + random() * 0.4,
+        r: random() * Math.PI * 2,
+        tint: 0.86 + random() * 0.22,
+      });
+      bushCount++;
+    }
 
-    const mat = new MeshStandardMaterial({ vertexColors: true, roughness: 0.95, metalness: 0 });
+    // --- Build crossed-plane billboards (two quads at right angles per tree) --
+    const loader = new TextureLoader();
+    const all = [...TREE_KINDS, ...BUSH_KINDS];
     const up = new Vector3(0, 1, 0);
     const m = new Matrix4();
     const q = new Quaternion();
     const p = new Vector3();
     const sc = new Vector3();
     const col = new Color();
-    const build = (
-      geo: BufferGeometry,
-      list: { x: number; y: number; z: number; s: number; r: number; tint: number }[],
-    ): void => {
-      if (list.length === 0) return;
-      const mesh = new InstancedMesh(geo, mat, list.length);
-      mesh.castShadow = false;
-      mesh.receiveShadow = false;
-      for (let i = 0; i < list.length; i++) {
-        const t = list[i];
-        q.setFromAxisAngle(up, t.r);
-        p.set(t.x, t.y, t.z);
-        sc.set(t.s, t.s * (0.9 + (i % 5) * 0.05), t.s);
-        m.compose(p, q, sc);
-        mesh.setMatrixAt(i, m);
-        col.setRGB(t.tint, t.tint, t.tint * 0.94);
-        mesh.setColorAt(i, col);
-      }
-      mesh.instanceMatrix.needsUpdate = true;
-      if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
-      this.group.add(mesh);
-    };
-    build(coniferGeo, conifers);
-    build(broadGeo, broadleaf);
+    for (let k = 0; k < all.length; k++) {
+      const spots = lists[k];
+      if (spots.length === 0) continue;
+      const kind = all[k];
+      loader.load(`${ASSET_BASE}assets/textures/trees/${kind.file}.webp`, (tex) => {
+        tex.colorSpace = SRGBColorSpace;
+        tex.anisotropy = 4;
+        const aspect = tex.image.width / tex.image.height;
+        const w = kind.h * aspect;
+        const plane = new PlaneGeometry(w, kind.h).translate(0, kind.h / 2, 0);
+        const cross = plane.clone().rotateY(Math.PI / 2);
+        const geo = mergeGeometries([plane, cross], false);
+        if (!geo) return;
+        const mat = new MeshBasicMaterial({
+          map: tex,
+          alphaTest: 0.3,
+          side: DoubleSide,
+          fog: true,
+        });
+        const mesh = new InstancedMesh(geo, mat, spots.length);
+        mesh.castShadow = false;
+        mesh.receiveShadow = false;
+        for (let i = 0; i < spots.length; i++) {
+          const t = spots[i];
+          q.setFromAxisAngle(up, t.r);
+          p.set(t.x, t.y, t.z);
+          sc.set(t.s, t.s, t.s);
+          m.compose(p, q, sc);
+          mesh.setMatrixAt(i, m);
+          col.setRGB(t.tint, t.tint, t.tint * 0.95);
+          mesh.setColorAt(i, col);
+        }
+        mesh.instanceMatrix.needsUpdate = true;
+        if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+        this.group.add(mesh);
+      });
+    }
   }
 
   /** Apply a graphics preset: shadows on the sun and render resolution scale. */

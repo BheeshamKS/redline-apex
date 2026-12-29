@@ -65,16 +65,21 @@ brakes stay manual: enter a corner too fast or brake hard while leaned and you c
   bike rolls to full lean in about 0.6 s, so a key tap gives a small lean and a held
   key gives a full corner. A slide is forgiven for 1.15 s; sustained wheelspin or
   braking at full lean still lowsides.
-- **Bikes and riders** (`src/scene/BikeModel.ts`): procedural sport bike and rider
-  built from smooth PBR bodywork (clear-coated paint, metals, rubber, tinted
-  windscreen, glowing tail light), per-racer colours, spinning wheels, steering
-  fork, leaning rider and a soft contact shadow. Geometry is shared across bikes.
+- **Bikes and riders** (`src/scene/BikeModel.ts`): high-detail sport bike and rider
+  built from smooth lofted bodywork, not primitives: clear-coated paint with a
+  per-rider livery (number plates, tank and tail stripes, carbon belly pan,
+  cooling vents), slick racing tires on forged wheels, drilled brake rotors with
+  gold carriers, anodised upside-down forks, carbon muffler, windscreen, LED tail
+  light, leather-suited rider in a racing tuck with carbon-fibre texture, leather
+  grain maps (ambientCG CC0), full-face helmet and a soft contact shadow.
+  Geometry is shared across all six bikes.
 - **Scenery** (`src/scene/CircuitView.ts`, `src/scene/procedural.ts`): HDRI sky and
-  PMREM environment, rolling meadow terrain with distant mountain ridges, fog,
-  PBR asphalt and grass, red/white kerbs, gravel traps, rubbered racing line,
-  barriers with sponsor boards, tire walls on corner exits, a crowd grandstand and
-  a pit building with garage doors on the start straight, start gantry with lamps,
-  and instanced conifer and broadleaf trees.
+  PMREM environment, textured rolling meadow terrain, a smooth mountain ring with
+  snow caps and aerial haze, fog, PBR asphalt and grass, red/white kerbs, gravel
+  traps, rubbered racing line, barriers with sponsor boards, tire walls on corner
+  exits, a crowd grandstand and a pit building with garage doors on the start
+  straight, start gantry with lamps, and realistic tree billboards (firs, pines,
+  broadleaf trees, saplings and shrubs) made from CC0 Poly Haven renders.
 - **Rendering and effects** (`src/scene/`): ACES tone mapping, shadow-mapped sun
   that follows the focus, speed FOV, camera shake, vignette, and billboard
   particles for tire smoke, grass dust, crashes and boost (`Effects.ts`). No
@@ -100,7 +105,7 @@ redline-apex/
 ├─ index.html
 ├─ public/assets/
 │  ├─ sky/                   HDRI sky (Poly Haven, CC0)
-│  └─ textures/              asphalt and grass PBR maps (Poly Haven, CC0)
+│  └─ textures/              asphalt, grass and leather maps, tree billboards (CC0)
 ├─ screenshots/              start menu, countdown, race, helmet view, pause, finish
 ├─ scripts/
 │  ├─ physics-check.ts       handling self-check on the flat test pad
@@ -121,10 +126,10 @@ redline-apex/
 │  │  └─ types.ts
 │  ├─ scene/
 │  │  ├─ CircuitView.ts      sky, lights, terrain, mountains, track, scenery, trees
-│  │  ├─ BikeModel.ts        procedural sport bike and rider
+│  │  ├─ BikeModel.ts        lofted sport bike, rider and race liveries
 │  │  ├─ Effects.ts          smoke, dust, crash and boost particles
 │  │  ├─ CameraRig.ts        chase and helmet cameras, shake
-│  │  └─ procedural.ts       canvas textures (boards, crowd, pit, gravel, shadow)
+│  │  └─ procedural.ts       canvas textures (boards, crowd, pit, gravel, carbon, rotor)
 │  ├─ ui/
 │  │  ├─ Hud.ts              in-race HUD and minimap
 │  │  └─ Menus.ts            start, pause and finish screens
@@ -135,9 +140,10 @@ redline-apex/
 
 ## Assets
 
-All third-party files are CC0 and listed in `CREDITS.md`: the Poly Haven sky HDRI
-and the asphalt and grass PBR maps. The bikes, riders, scenery, sponsor boards,
-crowd, pit facade, track and sound effects are original work generated in code.
+All third-party files are CC0 and listed in `CREDITS.md`: the Poly Haven sky HDRI,
+asphalt and grass PBR maps and tree renders, plus a leather normal map from
+ambientCG. The bikes, riders, scenery, sponsor boards, crowd, pit facade, track
+and sound effects are original work generated in code.
 
 Screenshots of the current build are in `screenshots/`.
 

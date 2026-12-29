@@ -299,3 +299,85 @@ export function makeGravelTexture(anisotropy: number): CanvasTexture {
     speckAmount: 44,
   });
 }
+
+/** Carbon-fibre twill weave: dark grey weave for bodywork and protectors. */
+export function makeCarbonTexture(): CanvasTexture {
+  const size = 256;
+  const { canvas, ctx } = canvas2d(size, size);
+  ctx.fillStyle = '#101216';
+  ctx.fillRect(0, 0, size, size);
+  const cell = 16;
+  const n = size / cell;
+  for (let j = 0; j < n; j++) {
+    for (let i = 0; i < n; i++) {
+      const warp = (i + j) % 4 < 2;
+      const x = i * cell;
+      const y = j * cell;
+      const g = warp
+        ? ctx.createLinearGradient(x, y, x + cell, y)
+        : ctx.createLinearGradient(x, y, x, y + cell);
+      g.addColorStop(0, '#15181d');
+      g.addColorStop(0.45, '#3b414b');
+      g.addColorStop(0.55, '#2a2f37');
+      g.addColorStop(1, '#0d0f12');
+      ctx.fillStyle = g;
+      ctx.fillRect(x + 0.6, y + 0.6, cell - 1.2, cell - 1.2);
+    }
+  }
+  const texture = new CanvasTexture(canvas);
+  texture.colorSpace = SRGBColorSpace;
+  texture.wrapS = RepeatWrapping;
+  texture.wrapT = RepeatWrapping;
+  texture.repeat.set(5, 5);
+  texture.anisotropy = 4;
+  return texture;
+}
+
+/** Floating brake rotor: brushed steel ring with drilled cooling holes. */
+export function makeBrakeDiscTexture(): CanvasTexture {
+  const size = 256;
+  const { canvas, ctx } = canvas2d(size, size);
+  const c = size / 2;
+  ctx.fillStyle = '#1b1d20';
+  ctx.fillRect(0, 0, size, size);
+  const outer = 126;
+  const inner = 60;
+  ctx.save();
+  ctx.beginPath();
+  ctx.arc(c, c, outer, 0, Math.PI * 2);
+  ctx.arc(c, c, inner, 0, Math.PI * 2, true);
+  ctx.clip();
+  const grad = ctx.createRadialGradient(c - 20, c - 24, inner * 0.4, c, c, outer);
+  grad.addColorStop(0, '#b9bec6');
+  grad.addColorStop(0.55, '#8d939c');
+  grad.addColorStop(1, '#a7adb6');
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, size, size);
+  // Concentric machining lines.
+  for (let r = inner; r < outer; r += 1.6) {
+    ctx.strokeStyle = `rgba(${r % 3 < 1 ? '255,255,255' : '20,22,26'},0.10)`;
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.arc(c, c, r, 0, Math.PI * 2);
+    ctx.stroke();
+  }
+  // Drilled cooling holes in two staggered rows.
+  ctx.fillStyle = '#17191c';
+  for (const [rad, count, off] of [
+    [78, 20, 0],
+    [98, 26, 0.12],
+    [114, 30, 0.2],
+  ] as const) {
+    for (let k = 0; k < count; k++) {
+      const a = (k / count) * Math.PI * 2 + off;
+      ctx.beginPath();
+      ctx.arc(c + Math.cos(a) * rad, c + Math.sin(a) * rad, 3.1, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+  ctx.restore();
+  const texture = new CanvasTexture(canvas);
+  texture.colorSpace = SRGBColorSpace;
+  texture.anisotropy = 4;
+  return texture;
+}
