@@ -1,0 +1,140 @@
+# Redline Apex
+
+Browser 3D motorcycle racing game. Three.js + TypeScript + Vite, custom arcade-sim
+bike physics, Rapier used only for barrier collisions. Three laps against five AI
+riders on one closed 3 km circuit.
+
+## Play online
+
+- Vercel: https://redline-apex.vercel.app/
+- GitHub Pages: https://bheeshamks.github.io/redline-apex/
+
+Both serve the same static `dist/` build. The build uses relative asset URLs, so
+it works at a domain root and under a sub-path.
+
+## Run
+
+```bash
+npm install
+npm run dev       # http://127.0.0.1:5173/
+npm run check     # physics self-check + race/AI self-check (Node, no browser)
+npm run build     # typecheck + production build in dist/
+npm run preview   # serve dist/ at http://127.0.0.1:4173/
+```
+
+## Controls
+
+| Input | Keyboard | Gamepad | Touch |
+| --- | --- | --- | --- |
+| Throttle | `W` / `↑` | RT | gas button |
+| Front brake | `S` / `↓` | LT | brake button |
+| Rear brake | `Space` | A | rear brake button |
+| Steer | `A` `D` / `←` `→` | left stick | left / right buttons |
+| Boost | `Shift` | X | boost button |
+| Camera (chase / helmet) | `C` | Y | camera button |
+| Pause | `Esc` | Start | pause button |
+| Restart race | `R` | — | — |
+| Mute | `M` | — | mute button |
+| Confirm in menus | `Enter` | A | tap |
+
+Keyboard input is ramped: a quick tap of steer or brake gives partial input.
+
+## Features
+
+- **Handling** (`src/game/BikeSim.ts`): separate front and rear brakes, weight
+  transfer, lean-limited grip, grip loss when braking hard at high lean, 6-speed
+  auto gearbox, grass slows the bike, hard barrier hits crash and respawn. All
+  values live in `src/config/tuning.ts`.
+- **Circuit** (`src/game/circuitTrack.ts`): one closed circuit, 3017 m, long
+  straights, sweepers, two hairpins, elevation changes, 6 m half-width road,
+  grass run-off, barriers 14 m from the centre line.
+- **Race** (`src/game/Race.ts`): 3-lap race, 6 riders, countdown with start lamps,
+  lap / best / last / race timing, live positions, finish screen with results.
+- **AI** (`src/game/AiRider.ts`): follows a speed profile built from the racing
+  line, brakes for corners (lean-aware), overtakes on either side, avoids riders
+  ahead, has three difficulty levels (Easy / Normal / Hard). Each rider has a
+  fixed small skill/power spread. No rubber-banding.
+- **Bikes and riders** (`src/scene/BikeModel.ts`): CC0 Kenney race motorcycle
+  and CC0 Quaternius rider, posed in code as a rider and recoloured per racer.
+  Wheels spin, the fork steers, the rider hides beyond 110 m (LOD). If a GLB
+  fails to load, the procedural placeholder bike from `PlaceholderBike.ts` is used.
+- **Rendering** (`src/scene/`): HDRI sky with PMREM environment, ACES tone
+  mapping, shadow-mapped sun that follows the focus, fog, subtle bloom, speed FOV,
+  camera shake, instanced barriers and trees. Quality presets Low / Medium / High
+  (pixel ratio, shadow map size, shadows on/off, bloom on/off).
+- **Audio** (`src/audio/GameAudio.ts`): WebAudio synthesis — engine pitch from
+  RPM, wind, tyres, boost, crash thud, countdown beeps. No sample files.
+- **HUD** (`src/ui/Hud.ts`): position, lap, timing, minimap, speed, gear, RPM,
+  lean, boost, countdown, crash toast.
+- **Menus** (`src/ui/Menus.ts`): start screen with difficulty and graphics
+  pickers, pause menu, finish results. Settings are saved in `localStorage`.
+- **Input** (`src/game/Input.ts`): keyboard, gamepad and on-screen touch controls.
+
+## Project layout
+
+```
+redline-apex/
+├─ index.html
+├─ public/assets/
+│  ├─ sky/                   HDRI sky (Poly Haven, CC0)
+│  ├─ textures/              asphalt and grass PBR maps (Poly Haven, CC0)
+│  └─ models/                Kenney race motorcycle + Quaternius rider (CC0)
+├─ screenshots/              start menu, countdown, race, helmet view, pause, finish
+├─ scripts/
+│  ├─ physics-check.ts       handling self-check on the flat test pad
+│  └─ race-check.ts          race and AI self-check on the circuit
+├─ src/
+│  ├─ main.ts                boot, render loop, state machine, quality presets
+│  ├─ style.css              HUD and menu styles
+│  ├─ config/tuning.ts       ALL physics, race, AI, camera and audio values
+│  ├─ game/
+│  │  ├─ BikeSim.ts          bike physics (no renderer)
+│  │  ├─ circuitTrack.ts     circuit layout, kerbs, barriers, grid
+│  │  ├─ AiRider.ts          AI speed profile, traffic, overtaking
+│  │  ├─ Race.ts             race state, timing, standings
+│  │  ├─ Collision.ts        Rapier barrier bodies
+│  │  ├─ Input.ts            keyboard, gamepad, touch
+│  │  ├─ testTrack.ts        flat pad fixture used by physics-check
+│  │  └─ types.ts
+│  ├─ scene/
+│  │  ├─ CircuitView.ts      sky, lights, road, kerbs, grass, barriers, trees
+│  │  ├─ BikeModel.ts        GLB bike + rider, rider pose, colours, fallback
+│  │  ├─ PlaceholderBike.ts  fallback primitive bike and rider
+│  │  ├─ CameraRig.ts        chase and helmet cameras, shake
+│  │  └─ procedural.ts       placeholder textures
+│  ├─ ui/
+│  │  ├─ Hud.ts              in-race HUD and minimap
+│  │  └─ Menus.ts            start, pause and finish screens
+│  └─ audio/GameAudio.ts     synthesised audio
+├─ CREDITS.md
+└─ README.md
+```
+
+## Assets
+
+All third-party files are CC0 and listed in `CREDITS.md`: Poly Haven sky HDRI and
+road / grass maps, the Kenney race motorcycle and its colour map, and the
+Quaternius rider. The helmet, placeholder bike, track and sound effects are
+original work generated in code.
+
+Screenshots of the current build are in `screenshots/`.
+
+## Checks
+
+- `node scripts/physics-check.ts` — handling checks on the flat test pad
+  (acceleration, gears, brakes, weight transfer, grip loss, grass, crash and
+  respawn, input ramping).
+- `node scripts/race-check.ts` — full 3-lap races on the circuit with a
+  reference AI rider in the player seat, for each difficulty: finish within 5 s
+  of the winner, no AI-AI crashes, no close side contact, position changes on
+  track, hard faster than normal faster than easy, countdown holds the grid,
+  Rapier wall crash and respawn. AI pace comes from each rider's own speed
+  profile and fixed skill; it never reacts to the player's position or lap
+  times, so there is no rubber-banding (the player is only treated as traffic
+  to avoid and pass, like any other rider).
+
+## Tuning
+
+Every gameplay value is in `src/config/tuning.ts`: engine torque curve and
+gearbox, brakes, tyre grip, steering rates, lean limits, surfaces, crash and
+respawn rules, AI (passing, following, skill spread), camera and audio levels.
