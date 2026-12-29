@@ -157,9 +157,11 @@ export class InputManager {
     root.append(left, right);
   }
 
+  /** Drop touch presses and one-shot edges. Held keys stay held: a key pressed during
+   *  the countdown or pause keeps working when the race resumes (no stray keydown). */
   releaseAll(): void {
-    this.down.clear();
     this.touch.left = this.touch.right = this.touch.throttle = this.touch.brake = this.touch.boost = false;
+    this.edges.camera = this.edges.pause = this.edges.restart = this.edges.mute = this.edges.confirm = this.edges.any = false;
   }
 
   poll(): InputFrame {
@@ -210,7 +212,6 @@ export class InputManager {
 
       const stick = curveStick(pad.axes[0] ?? 0);
       if (Math.abs(stick) > Math.abs(steer)) steer = stick;
-      throttle = Math.max(throttle, btn(7));
       if (btn(7) > 0.05) throttle = Math.max(throttle, btn(7));
       frontBrake = Math.max(frontBrake, btn(6), pressed(1) ? 1 : 0);
       if (pressed(0) || pressed(2)) boost = true;

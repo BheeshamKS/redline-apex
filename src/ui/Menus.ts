@@ -21,8 +21,8 @@ export interface MenuHandlers {
 }
 
 const DIFFICULTIES: { id: Difficulty; name: string; blurb: string }[] = [
-  { id: 'easy', name: 'Easy', blurb: 'Relaxed pace · 205 km/h cap' },
-  { id: 'normal', name: 'Normal', blurb: 'Race pace · 236 km/h cap' },
+  { id: 'easy', name: 'Easy', blurb: 'Relaxed pace · 180 km/h cap' },
+  { id: 'normal', name: 'Normal', blurb: 'Race pace · 215 km/h cap' },
   { id: 'hard', name: 'Hard', blurb: 'Full attack · 262 km/h cap · boost' },
 ];
 

@@ -19,11 +19,11 @@ export const TUNING = {
     maxLean: 0.8, // rad, about 46 degrees
     lowSpeedFullLeanSpeed: 16, // m/s, below this full steer gives less lean
     minTurnRadius: 4.4, // m at walking pace
-    leanRateUp: 2.5, // rad/s
-    leanRateDown: 3.2, // rad/s
+    leanRateUp: 1.35, // rad/s, roll in toward the target lean (about 0.6 s to full lean)
+    leanRateDown: 2.4, // rad/s, stand the bike back up
     leanResponse: 11, // 1/s
-    steerRateIn: 4.0, // 1/s, keyboard ramp toward full lock
-    steerRateOut: 6.5, // 1/s
+    steerRateIn: 2.4, // 1/s, keyboard ramp toward full lock (0.42 s), so taps give partial steer
+    steerRateOut: 5.0, // 1/s
     lateralStiffness: 17, // 1/s, tire lateral damping
     frontLatShare: 0.54,
     oversteerYawGain: 0.24, // rad/s from full rear slide
@@ -74,7 +74,7 @@ export const TUNING = {
   brakes: {
     frontMaxForce: 1800, // N
     rearMaxForce: 760, // N
-    frontPressRate: 5.5, // 1/s, brake lever squeeze
+    frontPressRate: 3.5, // 1/s, brake lever squeeze (weight shifts forward while it builds)
     rearPressRate: 7.0, // 1/s
     releaseRate: 9.0, // 1/s
     lockGripRatio: 0.9,
@@ -116,7 +116,7 @@ export const TUNING = {
     barrierImpactSpeed: 4.5, // m/s into the barrier
     lowsideGripRatio: 0.86,
     lowsideMinLean: 0.35, // rad
-    lowsideTime: 0.6, // s of sustained grip loss
+    lowsideTime: 1.15, // s of sustained grip loss: a brief slide is forgiven, holding it lowsides
     latSlipCrash: 8.5, // m/s
     respawnDelay: 1.35, // s
     respawnSpeed: 8, // m/s
@@ -138,10 +138,10 @@ export const TUNING = {
     fov: 62,
     near: 0.1,
     far: 4200,
-    distance: 3.4, // m
-    height: 1.5, // m
-    lookAhead: 6.0, // m
-    lookHeight: 1.0, // m
+    distance: 3.8, // m
+    height: 1.8, // m
+    lookAhead: 7.0, // m
+    lookHeight: 0.8, // m
     distanceGain: 0.005, // m per km/h
     heightGain: 0.001, // m per km/h
     lookAheadGain: 0.03, // m per km/h
@@ -174,8 +174,8 @@ export const TUNING = {
   ai: {
     // cornerG is the lateral grip the rider plans with; brakeG is planned braking.
     difficulties: {
-      easy: { label: 'Easy', cornerG: 0.6, brakeG: 0.45, topSpeed: 205, boost: false, passBias: 0.45 },
-      normal: { label: 'Normal', cornerG: 0.69, brakeG: 0.55, topSpeed: 236, boost: false, passBias: 0.7 },
+      easy: { label: 'Easy', cornerG: 0.48, brakeG: 0.35, topSpeed: 180, boost: false, passBias: 0.45 },
+      normal: { label: 'Normal', cornerG: 0.6, brakeG: 0.48, topSpeed: 215, boost: false, passBias: 0.7 },
       hard: { label: 'Hard', cornerG: 0.78, brakeG: 0.66, topSpeed: 262, boost: true, passBias: 1 },
     },
     lookaheadMin: 8, // m

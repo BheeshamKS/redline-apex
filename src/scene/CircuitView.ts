@@ -72,6 +72,11 @@ function loadPbrTextures(
 
 export type Quality = 'low' | 'medium' | 'high';
 
+// Start light colours (module scope so the per-frame update allocates nothing).
+const LAMP_RED = new Color(0xff2414);
+const LAMP_OFF = new Color(0x2a0a08);
+const LAMP_GREEN = new Color(0x27ff62);
+
 const SKY_VERT = /* glsl */ `
   varying vec3 vDir;
   void main() {
@@ -617,14 +622,11 @@ export class CircuitView {
     this.sun.target.position.set(focusX, fy, focusZ);
     this.sun.position.set(focusX + this.sunDir.x * 150, fy + this.sunDir.y * 150, focusZ + this.sunDir.z * 150);
     this.sun.target.updateMatrixWorld();
-    const redOn = new Color(0xff2414);
-    const redOff = new Color(0x2a0a08);
-    const greenOn = new Color(0x27ff62);
     for (let i = 0; i < this.lightMeshes.length; i++) {
       const mat = this.lightMeshes[i].material;
-      if (lights.green) mat.color.copy(greenOn);
-      else if (i < lights.red) mat.color.copy(redOn);
-      else mat.color.copy(redOff);
+      if (lights.green) mat.color.copy(LAMP_GREEN);
+      else if (i < lights.red) mat.color.copy(LAMP_RED);
+      else mat.color.copy(LAMP_OFF);
     }
   }
 }

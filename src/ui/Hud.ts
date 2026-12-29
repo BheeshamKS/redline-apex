@@ -43,6 +43,7 @@ const HTML = /* html */ `
   <div class="hud-center" id="hud-center">
     <div class="countdown" id="hud-countdown"></div>
     <div class="crash-toast" id="hud-crash"></div>
+    <div class="hud-notice" id="hud-notice"></div>
   </div>
 
   <div class="hud-hints">
@@ -85,6 +86,8 @@ export class Hud {
   private readonly boostFill: HTMLElement;
   private readonly countdownEl: HTMLElement;
   private readonly crashEl: HTMLElement;
+  private readonly noticeEl: HTMLElement;
+  private noticeTimer = 0;
   private readonly map: HTMLCanvasElement;
   private readonly mapCtx: CanvasRenderingContext2D;
   private readonly mapPath: Path2D;
@@ -116,6 +119,7 @@ export class Hud {
     this.boostFill = $(root, 'hud-boost-fill');
     this.countdownEl = $(root, 'hud-countdown');
     this.crashEl = $(root, 'hud-crash');
+    this.noticeEl = $(root, 'hud-notice');
     this.map = $<HTMLCanvasElement>(root, 'hud-minimap');
     const ctx = this.map.getContext('2d');
     if (!ctx) throw new Error('2D canvas not available');
@@ -162,8 +166,18 @@ export class Hud {
     this.root.classList.toggle('hud-hidden', !visible);
   }
 
+  /** Short message at the bottom of the screen (for example a graphics change). */
+  notice(text: string, seconds = 4): void {
+    this.noticeEl.textContent = text;
+    this.noticeEl.classList.add('show');
+    this.noticeTimer = seconds;
+  }
+
   update(race: Race, frameTime: number): void {
-    void frameTime;
+    if (this.noticeTimer > 0) {
+      this.noticeTimer -= frameTime;
+      if (this.noticeTimer <= 0) this.noticeEl.classList.remove('show');
+    }
     const p = race.player;
     const st = p.sim.state;
     const laps = TUNING.race.laps;

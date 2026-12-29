@@ -54,16 +54,27 @@ Keyboard input is ramped: a quick tap of steer or brake gives partial input.
   lap / best / last / race timing, live positions, finish screen with results.
 - **AI** (`src/game/AiRider.ts`): follows a speed profile built from the racing
   line, brakes for corners (lean-aware), overtakes on either side, avoids riders
-  ahead, has three difficulty levels (Easy / Normal / Hard). Each rider has a
-  fixed small skill/power spread. No rubber-banding.
+  ahead, has three difficulty levels: Easy (180 km/h cap, 0.48 g corners),
+  Normal (215 km/h, 0.6 g) and Hard (262 km/h, 0.78 g, boost). A rider that is
+  alongside holds its lane instead of cutting across. Each rider has a fixed small
+  skill/power spread. No rubber-banding.
+- **Handling feel** (`src/config/tuning.ts`): steering ramps in over 0.42 s and the
+  bike rolls to full lean in about 0.6 s, so a key tap gives a small lean and a held
+  key gives a full corner. A slide is forgiven for 1.15 s; sustained wheelspin or
+  braking at full lean still lowsides.
 - **Bikes and riders** (`src/scene/BikeModel.ts`): CC0 Kenney race motorcycle
   and CC0 Quaternius rider, posed in code as a rider and recoloured per racer.
   Wheels spin, the fork steers, the rider hides beyond 110 m (LOD). If a GLB
   fails to load, the procedural placeholder bike from `PlaceholderBike.ts` is used.
 - **Rendering** (`src/scene/`): HDRI sky with PMREM environment, ACES tone
-  mapping, shadow-mapped sun that follows the focus, fog, subtle bloom, speed FOV,
-  camera shake, instanced barriers and trees. Quality presets Low / Medium / High
-  (pixel ratio, shadow map size, shadows on/off, bloom on/off).
+  mapping, shadow-mapped sun that follows the focus, fog, speed FOV, camera shake,
+  instanced barriers and trees. No post-processing pass: the scene renders straight
+  to the canvas. Quality presets Low / Medium / High (pixel ratio 1 / 1.25 / 1.5,
+  shadows off / 1024 / 2048). On first run the preset is picked from the device
+  class, and a frame-time watchdog lowers it one step (High → Medium → Low) with an
+  on-screen notice when the frame rate stays under about 33 fps. Picking a preset
+  in the menu turns the watchdog off. Shaders are compiled before the first frame
+  so the race start does not hitch.
 - **Audio** (`src/audio/GameAudio.ts`): WebAudio synthesis — engine pitch from
   RPM, wind, tyres, boost, crash thud, countdown beeps. No sample files.
 - **HUD** (`src/ui/Hud.ts`): position, lap, timing, minimap, speed, gear, RPM,

@@ -494,6 +494,27 @@ kbd {
   display: block;
 }
 
+.hud-notice {
+  display: none;
+  position: absolute;
+  bottom: 4vh;
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 8px 18px;
+  background: rgba(8, 10, 12, 0.86);
+  border-left: 4px solid var(--accent, #ff4a1c);
+  color: var(--paper, #f2efe6);
+  font-size: 14px;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+.hud-notice.show {
+  display: block;
+}
+
 /* ---------- Key hints (bottom left) ---------- */
 
 .hud-hints {

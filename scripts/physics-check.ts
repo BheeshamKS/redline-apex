@@ -177,17 +177,24 @@ function steadyCorner(kmh: number, steer: number): { lean: number; radius: numbe
   const before = { lean: sim.state.lean, rearGrip: sim.state.rearGrip, speed: sim.speedKmh };
   run(sim, 0.35, { ...NEUTRAL, steer: 1, throttle: 1 });
   const mid = { sliding: sim.state.sliding, rearGrip: sim.state.rearGrip, wheelspin: sim.state.wheelspin, crashed: sim.state.crashed };
-  run(sim, 1.2, { ...NEUTRAL, steer: 1, throttle: 1 });
+  check('a brief slide at full lean is forgiven', !sim.state.crashed, `crashed=${sim.state.crashed} after 0.35 s of full throttle at full lean`);
+  run(sim, 0.5, { ...NEUTRAL, steer: 1, throttle: 1 });
+  const shortHold = sim.state.crashed;
+  run(sim, 1.6, { ...NEUTRAL, steer: 1, throttle: 1 });
   check('full throttle at full lean breaks rear grip', mid.rearGrip < 0.7 || mid.sliding, `rear grip ${(mid.rearGrip * 100).toFixed(0)}%, wheelspin ${mid.wheelspin.toFixed(2)}, sliding=${mid.sliding}`);
-  check('sustained overdriving lowsides', sim.state.crashed && sim.state.crashReason === 'GRIP LOSS', `lean ${((before.lean * 180) / Math.PI).toFixed(1)}°, crashed=${sim.state.crashed}, reason=${sim.state.crashReason}`);
+  check('sustained overdriving lowsides', sim.state.crashed && sim.state.crashReason === 'GRIP LOSS' && !shortHold, `lean ${((before.lean * 180) / Math.PI).toFixed(1)}°, crashed=${sim.state.crashed}, reason=${sim.state.crashReason}`);
 
   const brakeSim = new BikeSim(openWorld());
   accelerateTo(brakeSim, 140);
   run(brakeSim, 1.6, { ...NEUTRAL, steer: 1, throttle: 0.2 });
-  run(brakeSim, 0.22, { ...NEUTRAL, steer: 1, throttle: 0.2, frontBrake: 1 });
+  // A quick front-brake tap while leaned must not crash the rider.
+  run(brakeSim, 0.25, { ...NEUTRAL, steer: 1, throttle: 0.2, frontBrake: 1 });
+  run(brakeSim, 0.25, { ...NEUTRAL, steer: 1, throttle: 0.2 });
+  check('a quick brake tap at full lean is forgiven', !brakeSim.state.crashed, `crashed=${brakeSim.state.crashed} after a 0.25 s front-brake tap at full lean`);
+  run(brakeSim, 0.3, { ...NEUTRAL, steer: 1, throttle: 0.2, frontBrake: 1 });
   const midBrake = brakeSim.state;
   check('front brake at full lean breaks grip', midBrake.frontGrip < 0.85 || midBrake.rearGrip < 0.85 || midBrake.frontLocked, `frontLocked=${midBrake.frontLocked}, frontGrip=${(midBrake.frontGrip * 100).toFixed(0)}%, rearGrip=${(midBrake.rearGrip * 100).toFixed(0)}%`);
-  run(brakeSim, 1.4, { ...NEUTRAL, steer: 1, throttle: 0, frontBrake: 1 });
+  run(brakeSim, 1.6, { ...NEUTRAL, steer: 1, throttle: 0, frontBrake: 1 });
   check('hard front braking at lean crashes', brakeSim.state.crashed && brakeSim.state.crashReason === 'GRIP LOSS', `crashed=${brakeSim.state.crashed}, reason=${brakeSim.state.crashReason}`);
 }
 

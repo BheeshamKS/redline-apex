@@ -4,13 +4,8 @@ import {
   PCFShadowMap,
   Scene,
   SRGBColorSpace,
-  Vector2,
   WebGLRenderer,
 } from 'three';
-import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
-import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
-import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
-import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import { GameAudio } from './audio/GameAudio.ts';
 import { TUNING } from './config/tuning.ts';
 import { WallCollision } from './game/Collision.ts';
@@ -33,7 +28,7 @@ const SETTINGS_KEY = 'redline-apex-settings';
 type AppState = 'menu' | 'countdown' | 'racing' | 'paused' | 'finished';
 
 function loadSettings(): Settings {
-  const fallback: Settings = { difficulty: 'normal', quality: 'high', muted: false };
+  const fallback: Settings = { difficulty: 'normal', quality: defaultQuality(), muted: false };
   try {
     const raw = localStorage.getItem(SETTINGS_KEY);
     if (!raw) return fallback;
@@ -52,6 +47,17 @@ function saveSettings(settings: Settings): void {
   } catch {
     // Storage can be blocked (private mode); settings then last for the session only.
   }
+}
+
+/** First-run graphics preset from rough device class. The frame-time watchdog corrects it if needed. */
+function defaultQuality(): Quality {
+  const nav = navigator as Navigator & { deviceMemory?: number };
+  const coarse = typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches;
+  const cores = nav.hardwareConcurrency ?? 4;
+  const memory = nav.deviceMemory ?? 4;
+  if (coarse) return 'low';
+  if (cores <= 4 || memory <= 4) return 'medium';
+  return 'high';
 }
 
 async function boot(): Promise<void> {
@@ -90,14 +96,8 @@ async function boot(): Promise<void> {
   const rig = new CameraRig(window.innerWidth / window.innerHeight);
   rig.setHeightSource((x, z) => circuit.heightAt(x, z));
 
-  // --- Post-processing: subtle bloom on Medium / High ------------------------------
-  const composer = new EffectComposer(renderer);
-  const renderPass = new RenderPass(scene, rig.camera);
-  const bloomPass = new UnrealBloomPass(new Vector2(window.innerWidth, window.innerHeight), 0.3, 0.55, 0.88);
-  const outputPass = new OutputPass();
-  composer.addPass(renderPass);
-  composer.addPass(bloomPass);
-  composer.addPass(outputPass);
+  // --- Post-processing: none. The scene renders straight to the canvas with ACES tone
+  //     mapping, so High / Medium only pay for resolution and shadow map size. -----------
 
   const hud = new Hud(hudRoot, circuit);
   const audio = new GameAudio();
@@ -110,6 +110,11 @@ async function boot(): Promise<void> {
   let time = 0;
   let lastCountdownNumber = 4;
   let prevCrashed = new Map<number, boolean>();
+  // The frame-time watchdog lowers quality once if the GPU cannot hold a playable rate.
+  // Any manual pick in the menu turns it off.
+  let autoQuality = true;
+  let slowTime = 0;
+  let slowFrames = 0;
 
   const menus = new Menus(
     uiRoot,
@@ -124,6 +129,8 @@ async function boot(): Promise<void> {
       },
       onQuality: (q) => {
         settings.quality = q;
+        autoQuality = false;
+        slowTime = 0;
         saveSettings(settings);
         applyQuality();
       },
@@ -138,7 +145,7 @@ async function boot(): Promise<void> {
 
   function pixelRatio(): number {
     const dpr = window.devicePixelRatio || 1;
-    return settings.quality === 'low' ? Math.min(dpr, 1) : settings.quality === 'medium' ? Math.min(dpr, 1.5) : Math.min(dpr, 2);
+    return settings.quality === 'low' ? Math.min(dpr, 1) : settings.quality === 'medium' ? Math.min(dpr, 1.25) : Math.min(dpr, 1.5);
   }
 
   function resize(): void {
@@ -146,14 +153,51 @@ async function boot(): Promise<void> {
     const h = window.innerHeight;
     renderer.setPixelRatio(pixelRatio());
     renderer.setSize(w, h, false);
-    composer.setPixelRatio(pixelRatio());
-    composer.setSize(w, h);
     rig.resize(w / h);
   }
 
   function applyQuality(): void {
     view.applyQuality(settings.quality);
     resize();
+  }
+
+  function renderFrame(): void {
+    renderer.render(scene, rig.camera);
+  }
+
+  /** Build shaders ahead of the first frame so the race start does not hitch. */
+  function warmShaders(): void {
+    try {
+      void renderer.compileAsync(scene, rig.camera).catch(() => undefined);
+    } catch {
+      renderer.compile(scene, rig.camera);
+    }
+  }
+
+  /** Drop one quality step when the last seconds ran below about 30 fps. */
+  function watchdog(frameMs: number, dt: number): void {
+    if (!autoQuality || (state !== 'racing' && state !== 'countdown')) {
+      slowTime = 0;
+      slowFrames = 0;
+      return;
+    }
+    slowTime += dt;
+    slowFrames += 1;
+    if (slowTime < 1.5 || slowFrames < 6) return;
+    const avg = slowTime / slowFrames;
+    slowTime = 0;
+    slowFrames = 0;
+    if (avg < 0.03) return;
+    if (settings.quality === 'low') {
+      autoQuality = false;
+      return;
+    }
+    const next: Quality = settings.quality === 'high' ? 'medium' : 'low';
+    settings.quality = next;
+    saveSettings(settings);
+    applyQuality();
+    hud.notice(`GRAPHICS LOWERED TO ${next.toUpperCase()} FOR SMOOTHER PLAY`);
+    void frameMs;
   }
 
   /** (Re)build a bike for every grid slot with its rider's colour. */
@@ -174,6 +218,7 @@ async function boot(): Promise<void> {
     bikeAssets = assets;
     syncBikesToRacers();
     for (const r of race.racers) bikes[r.slot]?.update(r.sim.state, 0, r.y);
+    warmShaders();
   });
 
   function showMenu(): void {
@@ -342,8 +387,8 @@ async function boot(): Promise<void> {
     if (state === 'countdown' || state === 'racing' || state === 'paused') hud.update(race, dt);
     audio.update(playerState, race.player.sim.speedKmh, state === 'countdown' || state === 'racing');
 
-    if (settings.quality === 'low') renderer.render(scene, rig.camera);
-    else composer.render();
+    watchdog(dt * 1000, dt);
+    renderFrame();
 
     devFrame?.();
   }
@@ -352,6 +397,7 @@ async function boot(): Promise<void> {
     rig.toggleMode();
   }
 
+  warmShaders();
   renderer.setAnimationLoop(frame);
   window.addEventListener('resize', resize);
 
@@ -449,8 +495,10 @@ async function boot(): Promise<void> {
         devFrame = fn;
       },
       renderNow(): void {
-        if (settings.quality === 'low') renderer.render(scene, rig.camera);
-        else composer.render();
+        renderFrame();
+      },
+      get autoQuality(): boolean {
+        return autoQuality;
       },
     };
     (window as unknown as { __REDLINE__: typeof dev }).__REDLINE__ = dev;

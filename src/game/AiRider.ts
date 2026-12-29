@@ -126,6 +126,9 @@ export class AiRider {
     let followBrake = 0;
     let holdNear = false;
     let abortPass = false;
+    // Another rider alongside or closing just behind in our lane: finish the pass / hold
+    // this lane before easing back to the racing line, so we never cut across them.
+    let beside = false;
     this.passCooldown = Math.max(0, this.passCooldown - dt);
     const detectWindow = 26;
     const committed = this.passSide !== 0 && this.passHold > 0;
@@ -166,6 +169,7 @@ export class AiRider {
         }
         // Alongside or just behind / ahead: keep the side while close.
         if (Math.abs(me.d - other.d) < ai.passSideGap * 1.35) holdNear = true;
+        if (gap >= -5.5 && Math.abs(me.d - other.d) < ai.passSideGap * 1.05) beside = true;
         continue;
       }
 
@@ -251,7 +255,7 @@ export class AiRider {
     }
     if (this.passHold < 0) this.passHold = 0;
     const passWanted = this.passSide !== 0 && this.passHold > 0;
-    this.passWeight = moveToward(this.passWeight, passWanted ? 1 : 0, dt / 1.4);
+    if (!beside) this.passWeight = moveToward(this.passWeight, passWanted ? 1 : 0, dt / 1.4);
     if (this.passSide !== 0 && this.passWeight === 0) {
       this.passSide = 0;
       this.passOffset = 0;
