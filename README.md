@@ -10,7 +10,9 @@ riders on one closed 3 km circuit.
 - GitHub Pages: https://bheeshamks.github.io/redline-apex/
 
 Both serve the same static `dist/` build. The build uses relative asset URLs, so
-it works at a domain root and under a sub-path.
+it works at a domain root and under a sub-path. Every push to `main` deploys both:
+GitHub Pages through `.github/workflows/deploy.yml`, and Vercel through its Git
+integration for `BheeshamKS/redline-apex`.
 
 ## Run
 
