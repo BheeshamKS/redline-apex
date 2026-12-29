@@ -47,7 +47,7 @@ const HTML = /* html */ `
   </div>
 
   <div class="hud-hints">
-    <span><kbd>W</kbd>/<kbd>S</kbd> Throttle / front brake</span>
+    <span><kbd>W</kbd>/<kbd>S</kbd> Throttle / brake</span>
     <span><kbd>Space</kbd> Rear brake</span>
     <span><kbd>A</kbd><kbd>D</kbd> Steer</span>
     <span><kbd>Shift</kbd> Boost</span>

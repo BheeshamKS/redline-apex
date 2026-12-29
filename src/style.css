@@ -45,6 +45,14 @@ body {
   outline: none;
 }
 
+#vignette {
+  position: fixed;
+  inset: 0;
+  z-index: 5;
+  pointer-events: none;
+  background: radial-gradient(ellipse 75% 70% at 50% 46%, rgba(0, 0, 0, 0) 58%, rgba(4, 6, 10, 0.36) 100%);
+}
+
 kbd {
   display: inline-block;
   min-width: 19px;
@@ -149,7 +157,6 @@ kbd {
   border: 1px solid var(--line);
   border-top: 2px solid var(--accent);
   clip-path: polygon(0 0, 100% 0, 100% calc(100% - 10px), calc(100% - 10px) 100%, 0 100%);
-  backdrop-filter: blur(4px);
 }
 
 .time-row {
@@ -253,7 +260,6 @@ kbd {
   border: 1px solid var(--line);
   border-right: 3px solid var(--accent);
   clip-path: polygon(16px 0, 100% 0, 100% 100%, 0 100%, 0 16px);
-  backdrop-filter: blur(4px);
 }
 
 .cluster-lean,

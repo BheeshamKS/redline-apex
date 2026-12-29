@@ -29,7 +29,7 @@ npm run preview   # serve dist/ at http://127.0.0.1:4173/
 | Input | Keyboard | Gamepad | Touch |
 | --- | --- | --- | --- |
 | Throttle | `W` / `↑` | RT | gas button |
-| Front brake | `S` / `↓` | LT | brake button |
+| Brake (front + light rear) | `S` / `↓` | LT | brake button |
 | Rear brake | `Space` | A | rear brake button |
 | Steer | `A` `D` / `←` `→` | left stick | left / right buttons |
 | Boost | `Shift` | X | boost button |
@@ -39,7 +39,10 @@ npm run preview   # serve dist/ at http://127.0.0.1:4173/
 | Mute | `M` | — | mute button |
 | Confirm in menus | `Enter` | A | tap |
 
-Keyboard input is ramped: a quick tap of steer or brake gives partial input.
+Keyboard input is ramped: a quick tap of steer or brake gives partial input. A rider
+aid (traction control) eases the throttle when the bike leans far or the rear tire
+starts to spin, so holding the throttle through a corner is safe. Steering and
+brakes stay manual: enter a corner too fast or brake hard while leaned and you crash.
 
 ## Features
 
@@ -55,26 +58,33 @@ Keyboard input is ramped: a quick tap of steer or brake gives partial input.
 - **AI** (`src/game/AiRider.ts`): follows a speed profile built from the racing
   line, brakes for corners (lean-aware), overtakes on either side, avoids riders
   ahead, has three difficulty levels: Easy (180 km/h cap, 0.48 g corners),
-  Normal (215 km/h, 0.6 g) and Hard (262 km/h, 0.78 g, boost). A rider that is
+  Normal (208 km/h, 0.56 g) and Hard (262 km/h, 0.78 g, boost). A rider that is
   alongside holds its lane instead of cutting across. Each rider has a fixed small
   skill/power spread. No rubber-banding.
 - **Handling feel** (`src/config/tuning.ts`): steering ramps in over 0.42 s and the
   bike rolls to full lean in about 0.6 s, so a key tap gives a small lean and a held
   key gives a full corner. A slide is forgiven for 1.15 s; sustained wheelspin or
   braking at full lean still lowsides.
-- **Bikes and riders** (`src/scene/BikeModel.ts`): CC0 Kenney race motorcycle
-  and CC0 Quaternius rider, posed in code as a rider and recoloured per racer.
-  Wheels spin, the fork steers, the rider hides beyond 110 m (LOD). If a GLB
-  fails to load, the procedural placeholder bike from `PlaceholderBike.ts` is used.
-- **Rendering** (`src/scene/`): HDRI sky with PMREM environment, ACES tone
-  mapping, shadow-mapped sun that follows the focus, fog, speed FOV, camera shake,
-  instanced barriers and trees. No post-processing pass: the scene renders straight
-  to the canvas. Quality presets Low / Medium / High (pixel ratio 1 / 1.25 / 1.5,
-  shadows off / 1024 / 2048). On first run the preset is picked from the device
-  class, and a frame-time watchdog lowers it one step (High → Medium → Low) with an
-  on-screen notice when the frame rate stays under about 33 fps. Picking a preset
-  in the menu turns the watchdog off. Shaders are compiled before the first frame
-  so the race start does not hitch.
+- **Bikes and riders** (`src/scene/BikeModel.ts`): procedural sport bike and rider
+  built from smooth PBR bodywork (clear-coated paint, metals, rubber, tinted
+  windscreen, glowing tail light), per-racer colours, spinning wheels, steering
+  fork, leaning rider and a soft contact shadow. Geometry is shared across bikes.
+- **Scenery** (`src/scene/CircuitView.ts`, `src/scene/procedural.ts`): HDRI sky and
+  PMREM environment, rolling meadow terrain with distant mountain ridges, fog,
+  PBR asphalt and grass, red/white kerbs, gravel traps, rubbered racing line,
+  barriers with sponsor boards, tire walls on corner exits, a crowd grandstand and
+  a pit building with garage doors on the start straight, start gantry with lamps,
+  and instanced conifer and broadleaf trees.
+- **Rendering and effects** (`src/scene/`): ACES tone mapping, shadow-mapped sun
+  that follows the focus, speed FOV, camera shake, vignette, and billboard
+  particles for tire smoke, grass dust, crashes and boost (`Effects.ts`). No
+  post-processing pass: the scene renders straight to the canvas. Quality presets
+  Low / Medium / High (pixel ratio 0.9 / 1.15 / 1.5, shadows off / 1024 / 2048).
+  On first run the preset is picked from the device class, and a frame-time
+  watchdog lowers it one step (High → Medium → Low) with an on-screen notice when
+  the frame rate stays under about 33 fps, then trims the render resolution in
+  small steps on Low. Picking a preset in the menu turns the watchdog off. Shaders
+  are compiled before the first frame so the race start does not hitch.
 - **Audio** (`src/audio/GameAudio.ts`): WebAudio synthesis — engine pitch from
   RPM, wind, tyres, boost, crash thud, countdown beeps. No sample files.
 - **HUD** (`src/ui/Hud.ts`): position, lap, timing, minimap, speed, gear, RPM,
@@ -90,8 +100,7 @@ redline-apex/
 ├─ index.html
 ├─ public/assets/
 │  ├─ sky/                   HDRI sky (Poly Haven, CC0)
-│  ├─ textures/              asphalt and grass PBR maps (Poly Haven, CC0)
-│  └─ models/                Kenney race motorcycle + Quaternius rider (CC0)
+│  └─ textures/              asphalt and grass PBR maps (Poly Haven, CC0)
 ├─ screenshots/              start menu, countdown, race, helmet view, pause, finish
 ├─ scripts/
 │  ├─ physics-check.ts       handling self-check on the flat test pad
@@ -107,14 +116,15 @@ redline-apex/
 │  │  ├─ Race.ts             race state, timing, standings
 │  │  ├─ Collision.ts        Rapier barrier bodies
 │  │  ├─ Input.ts            keyboard, gamepad, touch
+│  │  ├─ assist.ts           rider aid: traction-control throttle trim at lean
 │  │  ├─ testTrack.ts        flat pad fixture used by physics-check
 │  │  └─ types.ts
 │  ├─ scene/
-│  │  ├─ CircuitView.ts      sky, lights, road, kerbs, grass, barriers, trees
-│  │  ├─ BikeModel.ts        GLB bike + rider, rider pose, colours, fallback
-│  │  ├─ PlaceholderBike.ts  fallback primitive bike and rider
+│  │  ├─ CircuitView.ts      sky, lights, terrain, mountains, track, scenery, trees
+│  │  ├─ BikeModel.ts        procedural sport bike and rider
+│  │  ├─ Effects.ts          smoke, dust, crash and boost particles
 │  │  ├─ CameraRig.ts        chase and helmet cameras, shake
-│  │  └─ procedural.ts       placeholder textures
+│  │  └─ procedural.ts       canvas textures (boards, crowd, pit, gravel, shadow)
 │  ├─ ui/
 │  │  ├─ Hud.ts              in-race HUD and minimap
 │  │  └─ Menus.ts            start, pause and finish screens
@@ -125,10 +135,9 @@ redline-apex/
 
 ## Assets
 
-All third-party files are CC0 and listed in `CREDITS.md`: Poly Haven sky HDRI and
-road / grass maps, the Kenney race motorcycle and its colour map, and the
-Quaternius rider. The helmet, placeholder bike, track and sound effects are
-original work generated in code.
+All third-party files are CC0 and listed in `CREDITS.md`: the Poly Haven sky HDRI
+and the asphalt and grass PBR maps. The bikes, riders, scenery, sponsor boards,
+crowd, pit facade, track and sound effects are original work generated in code.
 
 Screenshots of the current build are in `screenshots/`.
 

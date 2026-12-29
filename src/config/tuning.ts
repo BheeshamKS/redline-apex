@@ -119,7 +119,7 @@ export const TUNING = {
     lowsideTime: 1.15, // s of sustained grip loss: a brief slide is forgiven, holding it lowsides
     latSlipCrash: 8.5, // m/s
     respawnDelay: 1.35, // s
-    respawnSpeed: 8, // m/s
+    respawnSpeed: 18, // m/s: rejoin at about 65 km/h so a crash costs time, not the race
     safeSampleInterval: 0.3, // s
     safeBarrierClearance: 2.0, // m
     respawnProbeDistance: 18, // m of clear asphalt needed ahead
@@ -175,7 +175,7 @@ export const TUNING = {
     // cornerG is the lateral grip the rider plans with; brakeG is planned braking.
     difficulties: {
       easy: { label: 'Easy', cornerG: 0.48, brakeG: 0.35, topSpeed: 180, boost: false, passBias: 0.45 },
-      normal: { label: 'Normal', cornerG: 0.6, brakeG: 0.48, topSpeed: 215, boost: false, passBias: 0.7 },
+      normal: { label: 'Normal', cornerG: 0.56, brakeG: 0.44, topSpeed: 208, boost: false, passBias: 0.7 },
       hard: { label: 'Hard', cornerG: 0.78, brakeG: 0.66, topSpeed: 262, boost: true, passBias: 1 },
     },
     lookaheadMin: 8, // m

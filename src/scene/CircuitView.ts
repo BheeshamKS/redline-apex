@@ -3,17 +3,17 @@ import {
   BoxGeometry,
   BufferAttribute,
   BufferGeometry,
-  CanvasTexture,
-  CircleGeometry,
   Color,
   ConeGeometry,
   CylinderGeometry,
   DirectionalLight,
   DoubleSide,
   EquirectangularReflectionMapping,
+  ExtrudeGeometry,
   Fog,
   Group,
   HemisphereLight,
+  IcosahedronGeometry,
   InstancedMesh,
   Matrix4,
   Mesh,
@@ -24,6 +24,7 @@ import {
   Quaternion,
   Scene,
   ShaderMaterial,
+  Shape,
   SphereGeometry,
   SRGBColorSpace,
   TextureLoader,
@@ -31,11 +32,20 @@ import {
   type Texture,
   type WebGLRenderer,
 } from 'three';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { RGBELoader } from 'three/examples/jsm/loaders/RGBELoader.js';
 import { TUNING } from '../config/tuning.ts';
-import type { Circuit } from '../game/circuitTrack.ts';
+import type { Circuit, NearestInfo } from '../game/circuitTrack.ts';
 import { mulberry32 } from '../game/random.ts';
-import { makeCheckerTexture, makeSurfaceTexture } from './procedural.ts';
+import {
+  makeAdTexture,
+  makeBannerTexture,
+  makeCheckerTexture,
+  makeCrowdTexture,
+  makeGravelTexture,
+  makePitTexture,
+  makeSurfaceTexture,
+} from './procedural.ts';
 
 const ASSET_BASE = import.meta.env.BASE_URL;
 const HDRI_URL = `${ASSET_BASE}assets/sky/kloofendal_48d_partly_cloudy_puresky_1k.hdr`;
@@ -91,8 +101,8 @@ const SKY_FRAG = /* glsl */ `
   void main() {
     vec3 d = normalize(vDir);
     float h = clamp(d.y, -1.0, 1.0);
-    vec3 zenith = vec3(0.07, 0.22, 0.56);
-    vec3 horizon = vec3(0.63, 0.77, 0.91);
+    vec3 zenith = vec3(0.07, 0.24, 0.6);
+    vec3 horizon = vec3(0.68, 0.8, 0.92);
     vec3 ground = vec3(0.3, 0.36, 0.32);
     vec3 col = mix(horizon, zenith, pow(clamp(h, 0.0, 1.0), 0.55));
     col = mix(col, ground, smoothstep(0.0, -0.12, h));
@@ -100,12 +110,81 @@ const SKY_FRAG = /* glsl */ `
     float glow = pow(max(dot(d, normalize(sunDir)), 0.0), 9.0);
     col += vec3(1.0, 0.82, 0.55) * glow * 0.22;
     col += vec3(1.0, 0.95, 0.82) * sun * 2.2;
-    // Thin high cloud bands for a less flat sky.
     float band = sin(d.x * 9.0 + d.z * 5.0) * sin(d.z * 11.0 - d.x * 3.0 + 1.3);
     col += vec3(0.9, 0.92, 0.96) * smoothstep(0.55, 1.0, band) * smoothstep(0.02, 0.3, h) * (1.0 - smoothstep(0.3, 0.7, h)) * 0.16;
     gl_FragColor = vec4(col, 1.0);
   }
 `;
+
+// Trackside sponsor boards: [text, background, text colour, accent colour].
+const ADS: [string, string, string, string][] = [
+  ['REDLINE', '#111418', '#f2efe6', '#ff4a1c'],
+  ['APEX', '#f2efe6', '#14171b', '#ff4a1c'],
+  ['NITRO', '#0e1c2a', '#e9f4ff', '#2fb7f0'],
+  ['VOLT', '#1a1508', '#ffe9a8', '#ffb02e'],
+  ['TURBINE', '#14161a', '#f2efe6', '#8a5cd6'],
+  ['KINETIC', '#2a0d08', '#fff1e8', '#e33b25'],
+];
+
+const clamp = (value: number, min: number, max: number): number => Math.min(max, Math.max(min, value));
+const smoothstep = (value: number): number => {
+  const t = clamp(value, 0, 1);
+  return t * t * (3 - 2 * t);
+};
+
+const UP = new Vector3(0, 1, 0);
+
+/** Make sure a ground ribbon faces up (flips the winding when it does not). */
+function faceUp(geo: BufferGeometry): BufferGeometry {
+  geo.computeVertexNormals();
+  const nrm = geo.getAttribute('normal');
+  let sum = 0;
+  for (let i = 0; i < nrm.count; i++) sum += nrm.getY(i);
+  if (sum < 0) {
+    const idx = geo.getIndex();
+    if (idx) {
+      const arr = idx.array as Uint16Array | Uint32Array;
+      for (let i = 0; i < arr.length; i += 3) {
+        const t = arr[i + 1];
+        arr[i + 1] = arr[i + 2];
+        arr[i + 2] = t;
+      }
+      idx.needsUpdate = true;
+    }
+    geo.computeVertexNormals();
+  }
+  return geo;
+}
+
+/** Soft rolling-hill noise in roughly -1..1. */
+function hillNoise(x: number, z: number): number {
+  return (
+    0.55 * Math.sin(x * 0.0043 + 1.2) * Math.cos(z * 0.0038 - 0.7) +
+    0.3 * Math.sin(x * 0.0107 - z * 0.0089 + 0.4) +
+    0.15 * Math.sin(x * 0.024 + z * 0.019 + 2.1)
+  );
+}
+
+/** Add a vertex colour attribute (needed to merge differently coloured parts). */
+function paintGeo(geo: BufferGeometry, hex: number): BufferGeometry {
+  const g = geo.index ? geo.toNonIndexed() : geo.clone();
+  const c = new Color(hex);
+  const count = g.getAttribute('position').count;
+  const arr = new Float32Array(count * 3);
+  for (let i = 0; i < count; i++) {
+    arr[i * 3] = c.r;
+    arr[i * 3 + 1] = c.g;
+    arr[i * 3 + 2] = c.b;
+  }
+  g.setAttribute('color', new BufferAttribute(arr, 3));
+  return g;
+}
+
+function mergeAll(parts: BufferGeometry[]): BufferGeometry {
+  const out = mergeGeometries(parts, false);
+  if (!out) throw new Error('Redline Apex: scenery geometry merge failed');
+  return out;
+}
 
 interface StripOptions {
   /** Lateral inner / outer offsets for the left and right edges. */
@@ -122,7 +201,6 @@ interface StripOptions {
 function buildRibbon(circuit: Circuit, opts: StripOptions): BufferGeometry {
   const s = circuit.samples;
   const n = s.length;
-  // Columns per side: left outer, left inner, right inner, right outer.
   const cols = 4;
   const positions = new Float32Array(n * cols * 3);
   const uvs = new Float32Array(n * cols * 2);
@@ -131,12 +209,9 @@ function buildRibbon(circuit: Circuit, opts: StripOptions): BufferGeometry {
   const uvScale = opts.uvScale ?? 6;
   for (let i = 0; i < n; i++) {
     const smp = s[i];
-    const next = s[(i + 1) % n];
-    const ds = i === n - 1 ? next.s + circuit.length - smp.s : next.s - smp.s;
-    void ds;
     const offs = [opts.left[1], opts.left[0], opts.right[0], opts.right[1]];
     const drops = [opts.drop, 0, 0, opts.drop];
-    const col = opts.color ? opts.color(i) : new Color(1, 1, 1);
+    const col = opts.color ? opts.color(i) : WHITE;
     for (let c = 0; c < cols; c++) {
       const d = offs[c];
       const k = i * cols + c;
@@ -154,7 +229,6 @@ function buildRibbon(circuit: Circuit, opts: StripOptions): BufferGeometry {
     const a = i * cols;
     const b = ((i + 1) % n) * cols;
     for (let c = 0; c < cols - 1; c++) {
-      // Upward facing winding.
       indices.push(a + c, b + c, a + c + 1, a + c + 1, b + c, b + c + 1);
     }
   }
@@ -163,8 +237,7 @@ function buildRibbon(circuit: Circuit, opts: StripOptions): BufferGeometry {
   geo.setAttribute('uv', new BufferAttribute(uvs, 2));
   geo.setAttribute('color', new BufferAttribute(colors, 3));
   geo.setIndex(indices);
-  geo.computeVertexNormals();
-  return geo;
+  return faceUp(geo);
 }
 
 /** Flat band between two lateral offsets (used for edge lines and kerbs). */
@@ -203,13 +276,58 @@ function buildBand(
   geo.setAttribute('position', new BufferAttribute(positions, 3));
   geo.setAttribute('color', new BufferAttribute(colors, 3));
   geo.setIndex(indices);
-  geo.computeVertexNormals();
-  return geo;
+  return faceUp(geo);
 }
 
+/** Band over a contiguous run of samples (with wrap), used for gravel traps and the rubber line. */
+function buildBandRun(
+  circuit: Circuit,
+  i0: number,
+  i1: number,
+  dA: (index: number) => number,
+  dB: (index: number) => number,
+  yOffset: number,
+  uvScale = 4,
+): BufferGeometry {
+  const s = circuit.samples;
+  const n = s.length;
+  const count = i1 - i0 + 1;
+  const positions = new Float32Array(count * 2 * 3);
+  const uvs = new Float32Array(count * 2 * 2);
+  const indices: number[] = [];
+  const spacing = circuit.length / n;
+  for (let k = 0; k < count; k++) {
+    const i = (i0 + k) % n;
+    const smp = s[i];
+    const offs = [dA(i), dB(i)];
+    for (let c = 0; c < 2; c++) {
+      const d = offs[c];
+      const p = k * 2 + c;
+      positions[p * 3] = smp.x + smp.nx * d;
+      positions[p * 3 + 1] = smp.y + yOffset;
+      positions[p * 3 + 2] = smp.z + smp.nz * d;
+      uvs[p * 2] = c;
+      uvs[p * 2 + 1] = (k * spacing) / uvScale;
+    }
+  }
+  for (let k = 0; k < count - 1; k++) {
+    const a = k * 2;
+    const b = (k + 1) * 2;
+    indices.push(a, b, a + 1, a + 1, b, b + 1);
+  }
+  const geo = new BufferGeometry();
+  geo.setAttribute('position', new BufferAttribute(positions, 3));
+  geo.setAttribute('uv', new BufferAttribute(uvs, 2));
+  geo.setIndex(indices);
+  return faceUp(geo);
+}
+
+const WHITE = new Color(1, 1, 1);
+
 /**
- * Circuit scenery: sky, lighting, road with kerbs, grass run-off, barriers, start
- * gantry with lights, checkered line, grid marks and instanced trees.
+ * Circuit scenery: HDRI sky and sun, rolling terrain with distant mountains, PBR road and
+ * grass, kerbs, gravel traps, rubbered racing line, barriers, sponsor boards, tire walls,
+ * grandstand, pit building, start gantry with lights, grid marks and instanced trees.
  */
 export class CircuitView {
   readonly group = new Group();
@@ -220,14 +338,30 @@ export class CircuitView {
   private readonly sun: DirectionalLight;
   private readonly hemisphere: HemisphereLight;
   private readonly lightMeshes: Mesh<SphereGeometry, MeshBasicMaterial>[] = [];
+  private readonly centre: { x: number; z: number };
+  private readonly gravelMask: Uint8Array;
+  private readonly adTextures: Texture[];
 
   constructor(scene: Scene, renderer: WebGLRenderer, circuit: Circuit) {
     this.circuit = circuit;
-    scene.fog = new Fog(0xb9cee3, 300, 1500);
+    scene.fog = new Fog(0xc3d5e6, 360, 3900);
     this.fog = scene.fog;
 
+    // Circuit bounding box centre for terrain, mountains and tree scatter.
+    let minX = Infinity;
+    let maxX = -Infinity;
+    let minZ = Infinity;
+    let maxZ = -Infinity;
+    for (const s of circuit.samples) {
+      minX = Math.min(minX, s.x);
+      maxX = Math.max(maxX, s.x);
+      minZ = Math.min(minZ, s.z);
+      maxZ = Math.max(maxZ, s.z);
+    }
+    this.centre = { x: (minX + maxX) / 2, z: (minZ + maxZ) / 2 };
+
     // --- Sky dome and environment --------------------------------------------
-    const sunDir = new Vector3(0.42, 0.62, 0.36).normalize();
+    const sunDir = new Vector3(0.48, 0.56, 0.40).normalize();
     const skyMat = new ShaderMaterial({
       vertexShader: SKY_VERT,
       fragmentShader: SKY_FRAG,
@@ -237,7 +371,7 @@ export class CircuitView {
       fog: false,
       toneMapped: false,
     });
-    const sky = new Mesh(new SphereGeometry(3200, 32, 18), skyMat);
+    const sky = new Mesh(new SphereGeometry(3600, 32, 18), skyMat);
     sky.frustumCulled = false;
     sky.renderOrder = -10;
     scene.add(sky);
@@ -247,7 +381,7 @@ export class CircuitView {
     const envScene = new Scene();
     envScene.add(new Mesh(new SphereGeometry(50, 24, 12), skyMat));
     scene.environment = pmrem.fromScene(envScene, 0.02).texture;
-    scene.environmentIntensity = 0.6;
+    scene.environmentIntensity = 0.85;
     pmrem.dispose();
 
     // CC0 HDRI sky (Poly Haven): replaces the shader sky and environment when loaded.
@@ -258,40 +392,39 @@ export class CircuitView {
       gen.dispose();
       scene.background = tex;
       scene.backgroundIntensity = 0.95;
+      scene.environmentIntensity = 0.85;
       sky.visible = false;
     });
 
-    this.hemisphere = new HemisphereLight(0xcfe2ff, 0x4a5a3a, 0.55);
+    this.hemisphere = new HemisphereLight(0xcfe2ff, 0x51603f, 0.5);
     scene.add(this.hemisphere);
 
-    this.sun = new DirectionalLight(0xfff0d8, 3.0);
+    this.sun = new DirectionalLight(0xffe9c9, 3.3);
     this.sun.position.set(60, 110, 50);
     this.sun.castShadow = true;
     this.sun.shadow.mapSize.set(2048, 2048);
     this.sun.shadow.camera.near = 10;
-    this.sun.shadow.camera.far = 320;
-    this.sun.shadow.camera.left = -42;
-    this.sun.shadow.camera.right = 42;
-    this.sun.shadow.camera.top = 42;
-    this.sun.shadow.camera.bottom = -42;
-    this.sun.shadow.bias = -0.0006;
-    this.sun.shadow.normalBias = 0.04;
+    this.sun.shadow.camera.far = 340;
+    this.sun.shadow.camera.left = -46;
+    this.sun.shadow.camera.right = 46;
+    this.sun.shadow.camera.top = 46;
+    this.sun.shadow.camera.bottom = -46;
+    this.sun.shadow.bias = -0.0005;
+    this.sun.shadow.normalBias = 0.035;
     // Keep the shadow box centred on the player by moving light and target together.
     scene.add(this.sun);
     scene.add(this.sun.target);
     this.sunDir = sunDir;
 
-    // --- Ground fill ----------------------------------------------------------
-    const farGround = new Mesh(
-      new CircleGeometry(2600, 40),
-      new MeshStandardMaterial({ color: 0x3d5531, roughness: 1, metalness: 0 }),
-    );
-    farGround.rotation.x = -Math.PI / 2;
-    farGround.position.y = -1.6;
-    farGround.receiveShadow = false;
-    this.group.add(farGround);
+    const maxAniso = renderer.capabilities.getMaxAnisotropy();
+    this.gravelMask = this.computeGravelMask();
+    this.adTextures = ADS.map(([text, bg, fg, accent]) => makeAdTexture(text, bg, fg, accent));
 
-    // --- Road surface ---------------------------------------------------------
+    // --- Landscape -------------------------------------------------------------
+    this.buildTerrain();
+    this.buildMountains();
+
+    // --- Road surface ----------------------------------------------------------
     const hw = circuit.halfWidth;
     const roadTex = makeSurfaceTexture({
       base: [58, 60, 64],
@@ -299,13 +432,13 @@ export class CircuitView {
       seed: 11,
       repeatX: 1,
       repeatY: 1,
-      anisotropy: renderer.capabilities.getMaxAnisotropy(),
+      anisotropy: maxAniso,
       speckChance: 0.06,
       speckAmount: 38,
     });
     roadTex.wrapS = roadTex.wrapT = 1000; // RepeatWrapping
     const roadMat = new MeshStandardMaterial({ map: roadTex, color: 0xffffff, roughness: 1, metalness: 0 });
-    loadPbrTextures('asphalt_02', roadMat, 0xb9bcc2, renderer.capabilities.getMaxAnisotropy());
+    loadPbrTextures('asphalt_02', roadMat, 0xc2c5ca, maxAniso);
     const road = new Mesh(
       buildRibbon(circuit, { left: [hw, hw], right: [-hw, -hw], yOffset: 0, drop: 0, uvScale: 9 }),
       roadMat,
@@ -320,14 +453,14 @@ export class CircuitView {
       seed: 5,
       repeatX: 1,
       repeatY: 1,
-      anisotropy: renderer.capabilities.getMaxAnisotropy(),
+      anisotropy: maxAniso,
       speckChance: 0.05,
       speckAmount: 18,
     });
     grassTex.wrapS = grassTex.wrapT = 1000;
     const run = circuit.barrierOffset + 16;
     const grassMat = new MeshStandardMaterial({ map: grassTex, color: 0xffffff, roughness: 1, metalness: 0 });
-    loadPbrTextures('aerial_grass_rock', grassMat, 0x9cb471, renderer.capabilities.getMaxAnisotropy());
+    loadPbrTextures('aerial_grass_rock', grassMat, 0x8fae67, maxAniso);
     const runoff = new Mesh(
       buildRibbon(circuit, {
         left: [run, hw - 0.02],
@@ -341,11 +474,33 @@ export class CircuitView {
     runoff.receiveShadow = true;
     this.group.add(runoff);
 
+    // Rubbered-in racing line (subtle dark groove along the racing line).
+    const rubber = new Mesh(
+      buildBandRun(
+        circuit,
+        0,
+        circuit.samples.length - 1,
+        (i) => circuit.lineOffset[i] - 0.85,
+        (i) => circuit.lineOffset[i] + 0.85,
+        0.006,
+      ),
+      new MeshBasicMaterial({
+        color: 0x0c0e11,
+        transparent: true,
+        opacity: 0.17,
+        depthWrite: false,
+        polygonOffset: true,
+        polygonOffsetFactor: -1,
+      }),
+    );
+    rubber.renderOrder = 1;
+    this.group.add(rubber);
+
     // White edge lines.
     const white = new Color(0xf2f1ea);
     const edgeMat = new MeshStandardMaterial({ vertexColors: true, roughness: 0.75, metalness: 0 });
     for (const side of [-1, 1]) {
-      const line = new Mesh(buildBand(circuit, side * (hw - 0.42), side * (hw - 0.16), 0.012, () => white), edgeMat);
+      const line = new Mesh(buildBand(circuit, side * (hw - 0.36), side * (hw - 0.14), 0.012, () => white), edgeMat);
       line.receiveShadow = true;
       this.group.add(line);
     }
@@ -353,7 +508,7 @@ export class CircuitView {
     // Kerbs on corners (red / white alternating blocks, plain concrete on straights).
     const kerbRed = new Color(0xd7332a);
     const kerbWhite = new Color(0xf3f1ea);
-    const kerbGrey = new Color(0x9a9a98);
+    const kerbGrey = new Color(0x707377);
     const kerbMat = new MeshStandardMaterial({ vertexColors: true, roughness: 0.8, metalness: 0 });
     for (const side of [-1, 1]) {
       const kerb = new Mesh(
@@ -368,15 +523,216 @@ export class CircuitView {
       this.group.add(kerb);
     }
 
-    // --- Barriers (instanced panels along both barrier lines) -------------------
-    this.buildBarriers();
+    // Gravel traps on the outside of corners.
+    this.buildGravel();
 
-    // --- Start line, grid marks, gantry ----------------------------------------
+    // --- Barriers, tire stacks, sponsor boards ---------------------------------
+    this.buildBarriers();
+    this.buildTireWalls();
+    this.buildAdBoards();
+
+    // --- Start line, grid marks, gantry, grandstand, pit building --------------
     this.buildStartArea();
+    this.buildStartComplex();
 
     // --- Trees -----------------------------------------------------------------
     this.buildTrees();
   }
+
+  // ---------------------------------------------------------------------------------
+  // Terrain and distant scenery
+  // ---------------------------------------------------------------------------------
+
+  private computeGravelMask(): Uint8Array {
+    const s = this.circuit.samples;
+    const n = s.length;
+    const mask = new Uint8Array(n);
+    for (let i = 0; i < n; i++) {
+      if (Math.abs(s[i].curvature) > 1 / 72) {
+        for (let k = -16; k <= 16; k++) mask[(i + k + n * 2) % n] = 1;
+      }
+    }
+    return mask;
+  }
+
+  /** Height of the landscape at a point (drops below the road near the circuit, hills far away). */
+  private terrainHeight(x: number, z: number, near?: NearestInfo): number {
+    const c = this.circuit;
+    const info = near ?? c.nearest(x, z);
+    const roadY = c.samples[info.index].y;
+    const d = info.dist;
+    const base = roadY - 1.15;
+    if (d <= 42) return base;
+    const ramp = smoothstep((d - 42) / 150);
+    const rolling = 16 + 24 * hillNoise(x, z) + 14 * Math.sin(x * 0.0016 + 0.6) * Math.cos(z * 0.0014 - 0.3);
+    const rise = Math.min(95, Math.max(0, d - 240) * 0.07);
+    return base * (1 - ramp) + (rolling + rise) * ramp;
+  }
+
+  private buildTerrain(): void {
+    const SIZE = 4800;
+    const SEG = 132;
+    const step = SIZE / SEG;
+    const cx = this.centre.x;
+    const cz = this.centre.z;
+    const cols = SEG + 1;
+    const positions = new Float32Array(cols * cols * 3);
+    const colors = new Float32Array(cols * cols * 3);
+    const indices: number[] = [];
+    const low = new Color(0x3f6434);
+    const mid = new Color(0x5c8442);
+    const dry = new Color(0x8a9757);
+    const far = new Color(0x4c6e55);
+    const tmp = new Color();
+    for (let iz = 0; iz < cols; iz++) {
+      for (let ix = 0; ix < cols; ix++) {
+        const x = cx - SIZE / 2 + ix * step;
+        const z = cz - SIZE / 2 + iz * step;
+        const near = this.circuit.nearest(x, z);
+        const h = this.terrainHeight(x, z, near);
+        const k = iz * cols + ix;
+        positions[k * 3] = x;
+        positions[k * 3 + 1] = h;
+        positions[k * 3 + 2] = z;
+
+        // Meadow colours: darker in hollows, sun-dried patches on crests, cooler greens far out.
+        const patch = 0.5 + 0.5 * Math.sin(x * 0.013 + 0.7) * Math.cos(z * 0.011 - 0.4);
+        const crest = clamp((h - 2) / 34, 0, 1);
+        tmp.copy(low).lerp(mid, clamp(0.35 + patch * 0.65, 0, 1));
+        tmp.lerp(dry, smoothstep((crest - 0.45) * 2.2) * 0.55 * patch);
+        tmp.lerp(far, smoothstep((near.dist - 180) / 520) * 0.7);
+        // Meadow stripes far from the track add a sense of scale.
+        const stripe = 0.94 + 0.06 * Math.sin((x + z) * 0.02 + patch * 4);
+        colors[k * 3] = tmp.r * stripe;
+        colors[k * 3 + 1] = tmp.g * stripe;
+        colors[k * 3 + 2] = tmp.b * stripe;
+      }
+    }
+    for (let iz = 0; iz < SEG; iz++) {
+      for (let ix = 0; ix < SEG; ix++) {
+        const a = iz * cols + ix;
+        const b = a + 1;
+        const c = a + cols;
+        const d = c + 1;
+        indices.push(a, c, b, b, c, d);
+      }
+    }
+    const geo = new BufferGeometry();
+    geo.setAttribute('position', new BufferAttribute(positions, 3));
+    geo.setAttribute('color', new BufferAttribute(colors, 3));
+    geo.setIndex(indices);
+    geo.computeVertexNormals();
+    const mat = new MeshStandardMaterial({ vertexColors: true, roughness: 1, metalness: 0 });
+    const mesh = new Mesh(geo, mat);
+    mesh.receiveShadow = false;
+    mesh.matrixAutoUpdate = false;
+    this.group.add(mesh);
+  }
+
+  private buildMountains(): void {
+    const cx = this.centre.x;
+    const cz = this.centre.z;
+    const SEG = 220;
+    // Rows: [radial offset from the ring base, height factor, colour, base radius jitter]
+    const rows: { r: number; h: number; color: number }[] = [
+      { r: 1850, h: 0, color: 0x3c5848 },
+      { r: 2000, h: 0.42, color: 0x4c6462 },
+      { r: 2150, h: 1.0, color: 0x6f8298 },
+      { r: 2320, h: 0.7, color: 0x536c82 },
+      { r: 2650, h: 0, color: 0x37526a },
+    ];
+    const cols = rows.length;
+    const colCount = SEG + 1;
+    const positions = new Float32Array(colCount * cols * 3);
+    const colors = new Float32Array(colCount * cols * 3);
+    const indices: number[] = [];
+    const c = new Color();
+    const snow = new Color(0xc9d3e0);
+
+    for (let i = 0; i < colCount; i++) {
+      const a = (i / SEG) * Math.PI * 2;
+      // Periodic ridge profile (integer frequencies keep the ring seamless).
+      const peak =
+        120 +
+        190 * (0.5 + 0.5 * Math.sin(a * 3 + 0.6) * Math.sin(a * 5 - 0.9)) +
+        80 * (0.5 + 0.5 * Math.sin(a * 11 + 1.9)) +
+        34 * (0.5 + 0.5 * Math.sin(a * 27 + 0.4));
+      const jitter = 90 * Math.sin(a * 7 + 2.2) + 40 * Math.sin(a * 19 + 0.8);
+      for (let r = 0; r < cols; r++) {
+        const row = rows[r];
+        const radius = row.r + jitter * (r === 0 || r === cols - 1 ? 0.4 : 1);
+        const k = i * cols + r;
+        positions[k * 3] = cx + Math.cos(a) * radius;
+        positions[k * 3 + 1] = -24 + row.h * peak;
+        positions[k * 3 + 2] = cz + Math.sin(a) * radius;
+        c.setHex(row.color);
+        if (r === 2 && peak > 330) c.lerp(snow, smoothstep((peak - 330) / 120) * 0.65);
+        colors[k * 3] = c.r;
+        colors[k * 3 + 1] = c.g;
+        colors[k * 3 + 2] = c.b;
+      }
+    }
+    for (let i = 0; i < SEG; i++) {
+      for (let r = 0; r < cols - 1; r++) {
+        const a = i * cols + r;
+        const b = (i + 1) * cols + r;
+        indices.push(a, a + 1, b, b, a + 1, b + 1);
+      }
+    }
+    const geo = new BufferGeometry();
+    geo.setAttribute('position', new BufferAttribute(positions, 3));
+    geo.setAttribute('color', new BufferAttribute(colors, 3));
+    geo.setIndex(indices);
+    geo.computeVertexNormals();
+    const mat = new MeshStandardMaterial({
+      vertexColors: true,
+      roughness: 1,
+      metalness: 0,
+      flatShading: true,
+      side: DoubleSide,
+    });
+    const mesh = new Mesh(geo, mat);
+    mesh.frustumCulled = false;
+    this.group.add(mesh);
+  }
+
+  private buildGravel(): void {
+    const c = this.circuit;
+    const s = c.samples;
+    const n = s.length;
+    const hw = c.halfWidth;
+    const gravelMat = new MeshStandardMaterial({
+      map: makeGravelTexture(4),
+      color: 0xffffff,
+      roughness: 1,
+      metalness: 0,
+    });
+    let i = 0;
+    while (i < n) {
+      if (!this.gravelMask[i]) {
+        i++;
+        continue;
+      }
+      const start = i;
+      while (i < n && this.gravelMask[i]) i++;
+      const end = i - 1;
+      if (end - start < 10) continue;
+      // Outside of the corner: right turn (positive curvature) -> left side (negative d).
+      let sum = 0;
+      for (let k = start; k <= end; k++) sum += s[k].curvature;
+      const side = sum > 0 ? -1 : 1;
+      const dInner = side * (hw + 1.05);
+      const dOuter = side * (c.barrierOffset - 0.55);
+      const geo = buildBandRun(c, start, end, () => dInner, () => dOuter, -0.012, 4.5);
+      const mesh = new Mesh(geo, gravelMat);
+      mesh.receiveShadow = true;
+      this.group.add(mesh);
+    }
+  }
+
+  // ---------------------------------------------------------------------------------
+  // Barriers, tire stacks, sponsor boards
+  // ---------------------------------------------------------------------------------
 
   private buildBarriers(): void {
     const c = this.circuit;
@@ -402,7 +758,7 @@ export class CircuitView {
     pushLoop(c.barrierRight, 1);
 
     const geo = new BoxGeometry(1, 1, 1);
-    const mat = new MeshStandardMaterial({ color: 0xffffff, roughness: 0.55, metalness: 0.25 });
+    const mat = new MeshStandardMaterial({ color: 0xffffff, roughness: 0.55, metalness: 0.2 });
     const mesh = new InstancedMesh(geo, mat, segs.length);
     mesh.castShadow = false;
     mesh.receiveShadow = false;
@@ -411,7 +767,7 @@ export class CircuitView {
     const p = new Vector3();
     const sc = new Vector3();
     const up = new Vector3(0, 1, 0);
-    const left = new Color(0xd8d5cd);
+    const left = new Color(0xe2ded4);
     const right = new Color(0xcf3529);
     const tmp = new Color();
     for (let i = 0; i < segs.length; i++) {
@@ -433,6 +789,124 @@ export class CircuitView {
     if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
     this.group.add(mesh);
   }
+
+  /** Tire stacks in front of the barriers on the outside of every corner. */
+  private buildTireWalls(): void {
+    const c = this.circuit;
+    const s = c.samples;
+    const n = s.length;
+    const stacks: { x: number; y: number; z: number; stripe: 'black' | 'red' | 'white' }[] = [];
+    for (let i = 0; i < n; i += 2) {
+      const k = s[i].curvature;
+      if (Math.abs(k) < 1 / 62) continue;
+      const outside = k > 0 ? -1 : 1;
+      const d = outside * (c.barrierOffset - 0.78);
+      const smp = s[i];
+      const idx = Math.floor(i / 2);
+      stacks.push({
+        x: smp.x + smp.nx * d,
+        y: smp.y,
+        z: smp.z + smp.nz * d,
+        stripe: idx % 14 < 2 ? 'white' : idx % 14 < 4 ? 'red' : 'black',
+      });
+    }
+    if (stacks.length === 0) return;
+    const geo = new CylinderGeometry(0.36, 0.36, 0.27, 12);
+    const mat = new MeshStandardMaterial({ color: 0xffffff, roughness: 0.85, metalness: 0 });
+    const layers = 3;
+    const mesh = new InstancedMesh(geo, mat, stacks.length * layers);
+    mesh.castShadow = false;
+    const m = new Matrix4();
+    const q = new Quaternion();
+    const p = new Vector3();
+    const sc = new Vector3(1, 1, 1);
+    const col = new Color();
+    let idx = 0;
+    for (const st of stacks) {
+      for (let l = 0; l < layers; l++) {
+        p.set(st.x, st.y + 0.14 + l * 0.27, st.z);
+        m.compose(p, q, sc);
+        mesh.setMatrixAt(idx, m);
+        if (st.stripe === 'white') col.setHex(0xe4e1d8);
+        else if (st.stripe === 'red') col.setHex(0xc9342a);
+        else col.setHex(l === 2 ? 0x1c1e23 : 0x121418);
+        mesh.setColorAt(idx, col);
+        idx++;
+      }
+    }
+    mesh.instanceMatrix.needsUpdate = true;
+    if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+    this.group.add(mesh);
+  }
+
+  /** Sponsor boards standing on top of the barriers, facing the track. */
+  private buildAdBoards(): void {
+    const c = this.circuit;
+    const s = c.samples;
+    const n = s.length;
+    const spacing = c.length / n;
+    const STEP = 6; // samples per board (~9.6 m, two barrier panels)
+    const halfSamples = 3;
+    const buckets: Matrix4[][] = ADS.map(() => []);
+    const m = new Matrix4();
+    const q = new Quaternion();
+    const p = new Vector3();
+    const sc = new Vector3();
+    const startS = c.startS;
+    let design = 0;
+    for (let i = 0; i < n; i += STEP) {
+      const mid = s[(i + halfSamples) % n];
+      // Leave the start gantry area clear.
+      let ds = Math.abs(mid.s - startS);
+      ds = Math.min(ds, c.length - ds);
+      if (ds < 22) continue;
+      for (const side of [-1, 1]) {
+        // The pit straight (right side) carries its own banners on the pit wall.
+        if (side === 1) {
+          const behind = (startS - mid.s + c.length) % c.length;
+          if (behind > 10 && behind < 78) continue;
+        }
+        const sgn = side; // +1 right barrier, -1 left barrier
+        const ox = mid.nx * sgn;
+        const oz = mid.nz * sgn;
+        const inwardX = -ox;
+        const inwardZ = -oz;
+        const yaw = Math.atan2(inwardX, inwardZ);
+        q.setFromAxisAngle(UP, yaw);
+        p.set(
+          mid.x + ox * (c.barrierOffset + 0.18),
+          mid.y + 1.0 + 0.46,
+          mid.z + oz * (c.barrierOffset + 0.18),
+        );
+        const len = STEP * spacing - 0.35;
+        sc.set(len, 0.86, 1);
+        m.compose(p, q, sc);
+        buckets[design % ADS.length].push(m.clone());
+        design++;
+      }
+    }
+    const geo = new PlaneGeometry(1, 1);
+    for (let d = 0; d < ADS.length; d++) {
+      const list = buckets[d];
+      if (list.length === 0) continue;
+      const mat = new MeshStandardMaterial({
+        map: this.adTextures[d],
+        roughness: 0.55,
+        metalness: 0.1,
+        side: DoubleSide,
+      });
+      const mesh = new InstancedMesh(geo, mat, list.length);
+      for (let i = 0; i < list.length; i++) mesh.setMatrixAt(i, list[i]);
+      mesh.instanceMatrix.needsUpdate = true;
+      mesh.castShadow = false;
+      mesh.frustumCulled = false;
+      this.group.add(mesh);
+    }
+  }
+
+  // ---------------------------------------------------------------------------------
+  // Start area: gantry, grid, grandstand, pit building
+  // ---------------------------------------------------------------------------------
 
   private buildStartArea(): void {
     const c = this.circuit;
@@ -497,23 +971,7 @@ export class CircuitView {
     gantry.add(beam);
 
     // Banner with the circuit name, facing bikes that approach the line (toward +Z local).
-    const bannerCanvas = document.createElement('canvas');
-    bannerCanvas.width = 1024;
-    bannerCanvas.height = 160;
-    const ctx = bannerCanvas.getContext('2d');
-    if (ctx) {
-      ctx.fillStyle = '#12161a';
-      ctx.fillRect(0, 0, 1024, 160);
-      ctx.fillStyle = '#e33b25';
-      ctx.fillRect(0, 0, 1024, 14);
-      ctx.fillStyle = '#f2efe6';
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      ctx.font = '800 92px "Arial Narrow", "Roboto Condensed", "Helvetica Neue", Arial, sans-serif';
-      ctx.fillText('R E D L I N E   A P E X', 512, 88);
-    }
-    const bannerTex = new CanvasTexture(bannerCanvas);
-    bannerTex.colorSpace = SRGBColorSpace;
+    const bannerTex = makeBannerTexture('R E D L I N E   A P E X', '#ff4a1c');
     const banner = new Mesh(
       new PlaneGeometry(span * 1.75, 1.45),
       new MeshStandardMaterial({ map: bannerTex, roughness: 0.6, side: DoubleSide }),
@@ -540,63 +998,269 @@ export class CircuitView {
     this.group.add(gantry);
   }
 
+  /** Grandstand on the left of the start straight and the pit complex on the right. */
+  private buildStartComplex(): void {
+    const c = this.circuit;
+    const s0 = c.startS;
+
+    // --- Grandstand -------------------------------------------------------------
+    {
+      const p = c.pointAt(s0 - 52, 0);
+      const rx = -p.tz; // right normal
+      const rz = p.tx;
+      const g = new Group();
+      // Local +X points toward the track, local Z runs along the straight.
+      g.position.set(p.x - rx * (c.barrierOffset + 2.4), p.y + 0.55, p.z - rz * (c.barrierOffset + 2.4));
+      g.rotation.y = Math.atan2(-rz, rx);
+
+      const LEN = 76;
+      const DEPTH = 9.6;
+      const FRONT_Y = 1.15; // front row height above the group origin
+      const BACK_Y = 6.0; // back row height
+      const slopeRun = BACK_Y - FRONT_Y;
+      const slopeW = Math.hypot(DEPTH, slopeRun);
+      const tilt = Math.atan2(slopeRun, DEPTH);
+
+      // Solid concrete wedge under the seating.
+      const shape = new Shape();
+      shape.moveTo(-DEPTH - 0.2, -2.6);
+      shape.lineTo(0, -2.6);
+      shape.lineTo(0, FRONT_Y);
+      shape.lineTo(-DEPTH, BACK_Y);
+      shape.lineTo(-DEPTH - 0.2, BACK_Y + 0.4);
+      shape.closePath();
+      const wedge = new ExtrudeGeometry(shape, { depth: LEN, bevelEnabled: false, steps: 1, curveSegments: 1 });
+      wedge.translate(0, 0, -LEN / 2);
+      const concreteMat = new MeshStandardMaterial({ color: 0x7a8189, roughness: 0.88, metalness: 0.04 });
+      g.add(new Mesh(wedge, concreteMat));
+
+      // Back wall and roof pillars.
+      const concreteParts: BufferGeometry[] = [new BoxGeometry(0.45, 8.8, LEN).translate(-DEPTH - 0.42, 1.8, 0)];
+      for (let i = -3; i <= 3; i++) {
+        concreteParts.push(new BoxGeometry(0.3, 9.9, 0.3).translate(0.35, 2.35, i * 11.5));
+      }
+      g.add(new Mesh(mergeAll(concreteParts), concreteMat));
+
+      // Raked crowd face: the whole seating bank is one big tilted crowd plane.
+      const crowdTex = makeCrowdTexture();
+      crowdTex.repeat.set(1, 22);
+      const crowd = new PlaneGeometry(slopeW, LEN - 1);
+      crowd.rotateX(-Math.PI / 2);
+      crowd.rotateZ(-tilt);
+      crowd.translate(-DEPTH / 2 + 0.04, (FRONT_Y + BACK_Y) / 2 + 0.05, 0);
+      const crowdMesh = new Mesh(crowd, new MeshStandardMaterial({ map: crowdTex, roughness: 0.95, metalness: 0 }));
+      g.add(crowdMesh);
+
+      // Thin walkway strips across the crowd bank add tier texture.
+      const railMat = new MeshStandardMaterial({ color: 0x2a3037, roughness: 0.6, metalness: 0.4 });
+      for (let r = 1; r <= 3; r++) {
+        const f = r / 4;
+        const strip = new Mesh(new BoxGeometry(0.12, 0.1, LEN - 1), railMat);
+        strip.position.set(-DEPTH * (1 - f) + 0.12, FRONT_Y + slopeRun * f + 0.14, 0);
+        g.add(strip);
+      }
+
+      // Roof canopy (tilted up toward the back).
+      const roofMat = new MeshStandardMaterial({ color: 0x23282f, roughness: 0.55, metalness: 0.35, side: DoubleSide });
+      const roof = new Mesh(new BoxGeometry(11.6, 0.3, LEN + 2), roofMat);
+      roof.position.set(-5.0, 7.45, 0);
+      roof.rotation.z = -0.1;
+      g.add(roof);
+
+      // Banner on the roof edge facing the track.
+      const bannerTex = makeBannerTexture('R E D L I N E   A P E X   G R A N D S T A N D', '#ff4a1c');
+      const banner = new Mesh(
+        new PlaneGeometry(LEN - 2, 0.95),
+        new MeshStandardMaterial({ map: bannerTex, roughness: 0.6, side: DoubleSide }),
+      );
+      banner.rotation.y = Math.PI / 2;
+      banner.position.set(0.9, 6.75, 0);
+      g.add(banner);
+      this.group.add(g);
+    }
+
+    // --- Pit building, pit wall and pit lane ------------------------------------
+    {
+      const p = c.pointAt(s0 - 36, 0);
+      const rx = -p.tz; // right normal (points to the right side of the track)
+      const rz = p.tx;
+      const groundY = p.y - 1.1;
+      const yawRight = Math.atan2(rz, -rx); // local +X points back toward the track
+
+      const b = new Group();
+      b.position.set(p.x + rx * (c.barrierOffset + 9.6), groundY, p.z + rz * (c.barrierOffset + 9.6));
+      b.rotation.y = yawRight;
+      const LEN = 55;
+      const H = 11;
+      const concreteMat = new MeshStandardMaterial({ color: 0x59616a, roughness: 0.85, metalness: 0.05 });
+      const body = new Mesh(new BoxGeometry(9, H, LEN), concreteMat);
+      body.position.set(-4.5, H / 2 - 1.6, 0);
+      b.add(body);
+      const roofMat = new MeshStandardMaterial({ color: 0x22272e, roughness: 0.5, metalness: 0.35 });
+      const canopy = new Mesh(new BoxGeometry(3.2, 0.28, LEN + 2), roofMat);
+      canopy.position.set(1.2, H - 1.6 + 0.15, 0);
+      b.add(canopy);
+      const fascia = new Mesh(new BoxGeometry(0.22, 0.55, LEN + 2), new MeshStandardMaterial({ color: 0xff4a1c, roughness: 0.5, metalness: 0.2 }));
+      fascia.position.set(2.82, H - 1.6 - 0.2, 0);
+      b.add(fascia);
+      // Pit wall railing on the canopy front.
+      const rail = new Mesh(new BoxGeometry(0.08, 0.8, LEN + 2), roofMat);
+      rail.position.set(2.7, H - 1.6 + 0.65, 0);
+      b.add(rail);
+      // Facade with garage doors, glass band and sign, facing the track (+X local).
+      const facade = new Mesh(
+        new PlaneGeometry(LEN, H),
+        new MeshStandardMaterial({ map: makePitTexture(), roughness: 0.7, metalness: 0.1 }),
+      );
+      facade.rotation.y = Math.PI / 2;
+      facade.position.set(0.03, H / 2 - 1.6, 0);
+      b.add(facade);
+      this.group.add(b);
+
+      // Pit wall along the barrier with sponsor banners on the track side.
+      const w = new Group();
+      w.position.set(p.x + rx * (c.barrierOffset + 1.45), groundY, p.z + rz * (c.barrierOffset + 1.45));
+      w.rotation.y = yawRight;
+      const wall = new Mesh(new BoxGeometry(0.42, 2.7, 64), new MeshStandardMaterial({ color: 0x9aa0a7, roughness: 0.85 }));
+      wall.position.set(0, 1.0, 0);
+      w.add(wall);
+      for (let i = 0; i < 4; i++) {
+        const tex = this.adTextures[i % this.adTextures.length];
+        const panel = new Mesh(
+          new PlaneGeometry(13.4, 0.84),
+          new MeshStandardMaterial({ map: tex, roughness: 0.55, metalness: 0.1, side: DoubleSide }),
+        );
+        panel.rotation.y = Math.PI / 2;
+        panel.position.set(0.225, 1.72, -24 + i * 16);
+        w.add(panel);
+      }
+      this.group.add(w);
+
+      // Raised pit lane slab between the pit wall and the garages.
+      const lane = new Mesh(
+        new BoxGeometry(6.6, 2.0, 92),
+        new MeshStandardMaterial({ color: 0x2f3237, roughness: 0.95, metalness: 0 }),
+      );
+      lane.position.set(p.x + rx * (c.barrierOffset + 5.45), groundY + 0.55, p.z + rz * (c.barrierOffset + 5.45));
+      lane.rotation.y = yawRight;
+      this.group.add(lane);
+    }
+  }
+
+  // ---------------------------------------------------------------------------------
+  // Trees
+  // ---------------------------------------------------------------------------------
+
   private buildTrees(): void {
     const c = this.circuit;
     const random = mulberry32(2024);
-    let minX = Infinity;
-    let maxX = -Infinity;
-    let minZ = Infinity;
-    let maxZ = -Infinity;
-    for (const s of c.samples) {
-      minX = Math.min(minX, s.x);
-      maxX = Math.max(maxX, s.x);
-      minZ = Math.min(minZ, s.z);
-      maxZ = Math.max(maxZ, s.z);
-    }
-    const pad = 120;
-    const trees: { x: number; y: number; z: number; s: number; r: number }[] = [];
+    const nearNeed = c.barrierOffset + 6;
+    const conifers: { x: number; y: number; z: number; s: number; r: number; tint: number }[] = [];
+    const broadleaf: { x: number; y: number; z: number; s: number; r: number; tint: number }[] = [];
+    const occupied = new Map<string, [number, number][]>();
+    const cell = 9;
+    const key = (x: number, z: number): string => `${Math.floor(x / cell)},${Math.floor(z / cell)}`;
+    const tooClose = (x: number, z: number): boolean => {
+      const cx = Math.floor(x / cell);
+      const cz = Math.floor(z / cell);
+      for (let ox = -1; ox <= 1; ox++) {
+        for (let oz = -1; oz <= 1; oz++) {
+          const list = occupied.get(`${cx + ox},${cz + oz}`);
+          if (!list) continue;
+          for (const [tx, tz] of list) if (Math.hypot(tx - x, tz - z) < 5.2) return true;
+        }
+      }
+      return false;
+    };
+    const occupy = (x: number, z: number): void => {
+      const k = key(x, z);
+      const list = occupied.get(k);
+      if (list) list.push([x, z]);
+      else occupied.set(k, [[x, z]]);
+    };
+    const TARGET = 470;
     let guard = 0;
-    while (trees.length < 300 && guard < 9000) {
+    while (conifers.length + broadleaf.length < TARGET && guard < 26000) {
       guard++;
-      const x = minX - pad + random() * (maxX - minX + pad * 2);
-      const z = minZ - pad + random() * (maxZ - minZ + pad * 2);
+      const a = random() * Math.PI * 2;
+      const dist = 26 + Math.pow(random(), 0.72) * 250;
+      const x = this.centre.x + Math.cos(a) * (dist + 190);
+      const z = this.centre.z + Math.sin(a) * (dist + 190);
       const near = c.nearest(x, z);
-      if (near.dist < c.barrierOffset + 7 || near.dist > 110) continue;
-      trees.push({ x, y: c.heightAt(x, z) - 0.75, z, s: 0.75 + random() * 0.95, r: random() * Math.PI * 2 });
+      const d = near.dist;
+      if (d < nearNeed || d > 300) continue;
+      const smp = c.samples[near.index];
+      // Keep the start complex, gravel traps and tight corners clear.
+      if (d < 40 && (this.gravelMask[near.index] || Math.abs(smp.curvature) > 1 / 95)) continue;
+      let ds = Math.abs(near.s - c.startS);
+      ds = Math.min(ds, c.length - ds);
+      if (ds < 150 && Math.abs(near.d) < 80) continue;
+      // Forest patches with clearings.
+      const forest = Math.sin(x * 0.011 + 1.1) * Math.sin(z * 0.013 - 0.6) + 0.35 * Math.sin(x * 0.031 - z * 0.027);
+      if (d > 70 && forest < -0.05) continue;
+      if (d <= 70 && random() < 0.4) continue;
+      if (tooClose(x, z)) continue;
+      const y = d < c.barrierOffset + 15.4 ? smp.y - 0.06 : this.terrainHeight(x, z, near);
+      const scale = 0.85 + random() * 0.75;
+      const tree = { x, y: y - 0.12, z, s: scale, r: random() * Math.PI * 2, tint: 0.82 + random() * 0.3 };
+      occupy(x, z);
+      if (random() < 0.58) conifers.push(tree);
+      else broadleaf.push(tree);
     }
-    const trunkGeo = new CylinderGeometry(0.22, 0.36, 3.2, 6);
-    trunkGeo.translate(0, 1.6, 0);
-    const canopyGeo = new ConeGeometry(2.3, 6.4, 7);
-    canopyGeo.translate(0, 5.4, 0);
-    const trunkMat = new MeshStandardMaterial({ color: 0x4a3826, roughness: 0.95 });
-    // White base so the per-instance green colours show up unmultiplied.
-    const canopyMat = new MeshStandardMaterial({ color: 0xffffff, roughness: 0.9 });
-    const trunks = new InstancedMesh(trunkGeo, trunkMat, trees.length);
-    const canopies = new InstancedMesh(canopyGeo, canopyMat, trees.length);
-    trunks.castShadow = false;
-    canopies.castShadow = false;
+
+    // Conifer geometry: trunk + three stacked cones, vertex coloured.
+    const trunk = (h: number, r0: number, r1: number): BufferGeometry =>
+      paintGeo(new CylinderGeometry(r0, r1, h, 6).translate(0, h / 2, 0), 0x5a4330);
+    const cone = (r: number, h: number, y: number, hex: number): BufferGeometry =>
+      paintGeo(new ConeGeometry(r, h, 8).translate(0, y, 0), hex);
+    const coniferGeo = mergeAll([
+      trunk(2.8, 0.16, 0.28),
+      cone(2.15, 3.3, 3.1, 0x1f4227),
+      cone(1.7, 2.9, 4.75, 0x285232),
+      cone(1.15, 2.5, 6.35, 0x335f3a),
+    ]);
+    // Broadleaf geometry: trunk + clustered rounded crown.
+    const blob = (r: number, x: number, y: number, z: number, hex: number): BufferGeometry =>
+      paintGeo(new IcosahedronGeometry(r, 1).translate(x, y, z), hex);
+    const broadGeo = mergeAll([
+      trunk(3.0, 0.2, 0.34),
+      blob(2.0, 0, 4.4, 0, 0x2c5a2f),
+      blob(1.5, 1.25, 3.75, 0.5, 0x376a36),
+      blob(1.4, -1.1, 3.9, -0.6, 0x244f2b),
+      blob(1.3, 0.2, 5.5, -0.3, 0x3f753c),
+    ]);
+
+    const mat = new MeshStandardMaterial({ vertexColors: true, roughness: 0.95, metalness: 0 });
+    const up = new Vector3(0, 1, 0);
     const m = new Matrix4();
     const q = new Quaternion();
     const p = new Vector3();
     const sc = new Vector3();
-    const up = new Vector3(0, 1, 0);
-    const green = new Color();
-    for (let i = 0; i < trees.length; i++) {
-      const t = trees[i];
-      q.setFromAxisAngle(up, t.r);
-      p.set(t.x, t.y, t.z);
-      sc.set(t.s * (0.9 + (i % 5) * 0.04), t.s, t.s * (0.9 + ((i * 3) % 5) * 0.04));
-      m.compose(p, q, sc);
-      trunks.setMatrixAt(i, m);
-      canopies.setMatrixAt(i, m);
-      green.setHSL(0.3 + ((i * 37) % 11) * 0.005, 0.45 + ((i * 13) % 7) * 0.02, 0.13 + ((i * 7) % 5) * 0.012);
-      canopies.setColorAt(i, green);
-    }
-    trunks.instanceMatrix.needsUpdate = true;
-    canopies.instanceMatrix.needsUpdate = true;
-    if (canopies.instanceColor) canopies.instanceColor.needsUpdate = true;
-    this.group.add(trunks);
-    this.group.add(canopies);
+    const col = new Color();
+    const build = (
+      geo: BufferGeometry,
+      list: { x: number; y: number; z: number; s: number; r: number; tint: number }[],
+    ): void => {
+      if (list.length === 0) return;
+      const mesh = new InstancedMesh(geo, mat, list.length);
+      mesh.castShadow = false;
+      mesh.receiveShadow = false;
+      for (let i = 0; i < list.length; i++) {
+        const t = list[i];
+        q.setFromAxisAngle(up, t.r);
+        p.set(t.x, t.y, t.z);
+        sc.set(t.s, t.s * (0.9 + (i % 5) * 0.05), t.s);
+        m.compose(p, q, sc);
+        mesh.setMatrixAt(i, m);
+        col.setRGB(t.tint, t.tint, t.tint * 0.94);
+        mesh.setColorAt(i, col);
+      }
+      mesh.instanceMatrix.needsUpdate = true;
+      if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+      this.group.add(mesh);
+    };
+    build(coniferGeo, conifers);
+    build(broadGeo, broadleaf);
   }
 
   /** Apply a graphics preset: shadows on the sun and render resolution scale. */

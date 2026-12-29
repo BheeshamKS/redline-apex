@@ -22,7 +22,7 @@ export interface MenuHandlers {
 
 const DIFFICULTIES: { id: Difficulty; name: string; blurb: string }[] = [
   { id: 'easy', name: 'Easy', blurb: 'Relaxed pace · 180 km/h cap' },
-  { id: 'normal', name: 'Normal', blurb: 'Race pace · 215 km/h cap' },
+  { id: 'normal', name: 'Normal', blurb: 'Race pace · 208 km/h cap' },
   { id: 'hard', name: 'Hard', blurb: 'Full attack · 262 km/h cap · boost' },
 ];
 
@@ -37,7 +37,7 @@ const hex = (color: number): string => `#${color.toString(16).padStart(6, '0')}`
 const CONTROLS_HTML = /* html */ `
   <div class="controls-grid">
     <div><kbd>W</kbd> / <kbd>↑</kbd><span>Throttle</span></div>
-    <div><kbd>S</kbd> / <kbd>↓</kbd><span>Front brake</span></div>
+    <div><kbd>S</kbd> / <kbd>↓</kbd><span>Brake</span></div>
     <div><kbd>Space</kbd><span>Rear brake</span></div>
     <div><kbd>A</kbd><kbd>D</kbd> / <kbd>←</kbd><kbd>→</kbd><span>Steer</span></div>
     <div><kbd>Shift</kbd><span>Boost</span></div>
@@ -46,7 +46,7 @@ const CONTROLS_HTML = /* html */ `
     <div><kbd>Esc</kbd><span>Pause</span></div>
     <div><kbd>M</kbd><span>Mute</span></div>
   </div>
-  <p class="pad-note">Gamepad: left stick steers, RT throttle, LT front brake, A rear brake, X boost, Y camera, Start pause. Touch: on-screen controls appear on phones and tablets.</p>
+  <p class="pad-note">Riding aid: traction control eases the throttle when the bike leans far. Gamepad: left stick steers, RT throttle, LT brake, A rear brake, X boost, Y camera, Start pause. Touch: on-screen controls appear on phones and tablets.</p>
 `;
 
 /** Start, pause and results overlays. */

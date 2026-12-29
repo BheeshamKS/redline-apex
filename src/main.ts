@@ -12,11 +12,13 @@ import { WallCollision } from './game/Collision.ts';
 import { getCircuit } from './game/circuitTrack.ts';
 import { AiRider, type RacerSnapshot } from './game/AiRider.ts';
 import { InputManager } from './game/Input.ts';
+import { applyRiderAids } from './game/assist.ts';
 import { Race } from './game/Race.ts';
 import { NEUTRAL_INPUT, type BikeInput } from './game/types.ts';
 import { CameraRig } from './scene/CameraRig.ts';
 import { CircuitView, type Quality } from './scene/CircuitView.ts';
-import { BikeModel, loadBikeAssets, type BikeAssets } from './scene/BikeModel.ts';
+import { BikeModel } from './scene/BikeModel.ts';
+import { RaceEffects } from './scene/Effects.ts';
 import { Hud } from './ui/Hud.ts';
 import { Menus, type Settings } from './ui/Menus.ts';
 
@@ -88,9 +90,7 @@ async function boot(): Promise<void> {
   const race = new Race(circuit);
   const bikes: (BikeModel | undefined)[] = [];
   const bikeColors: number[] = [];
-  // CC0 GLB bikes + riders load in the background; the placeholder is used until
-  // they arrive, and stays if the files fail.
-  let bikeAssets: BikeAssets | null = null;
+  const effects = new RaceEffects(scene);
   let freeCam = false;
 
   const rig = new CameraRig(window.innerWidth / window.innerHeight);
@@ -110,9 +110,10 @@ async function boot(): Promise<void> {
   let time = 0;
   let lastCountdownNumber = 4;
   let prevCrashed = new Map<number, boolean>();
-  // The frame-time watchdog lowers quality once if the GPU cannot hold a playable rate.
-  // Any manual pick in the menu turns it off.
+  // The frame-time watchdog lowers quality once if the GPU cannot hold a playable rate,
+  // then trims the render resolution in small steps. Any manual pick turns it off.
   let autoQuality = true;
+  let renderScale = 1;
   let slowTime = 0;
   let slowFrames = 0;
 
@@ -130,6 +131,7 @@ async function boot(): Promise<void> {
       onQuality: (q) => {
         settings.quality = q;
         autoQuality = false;
+        renderScale = 1;
         slowTime = 0;
         saveSettings(settings);
         applyQuality();
@@ -145,7 +147,8 @@ async function boot(): Promise<void> {
 
   function pixelRatio(): number {
     const dpr = window.devicePixelRatio || 1;
-    return settings.quality === 'low' ? Math.min(dpr, 1) : settings.quality === 'medium' ? Math.min(dpr, 1.25) : Math.min(dpr, 1.5);
+    const cap = settings.quality === 'low' ? 0.9 : settings.quality === 'medium' ? 1.15 : 1.5;
+    return Math.min(dpr, cap) * renderScale;
   }
 
   function resize(): void {
@@ -174,8 +177,8 @@ async function boot(): Promise<void> {
     }
   }
 
-  /** Drop one quality step when the last seconds ran below about 30 fps. */
-  function watchdog(frameMs: number, dt: number): void {
+  /** Drop a quality step (and then resolution) when the last seconds ran below about 30 fps. */
+  function watchdog(dtMs: number, dt: number): void {
     if (!autoQuality || (state !== 'racing' && state !== 'countdown')) {
       slowTime = 0;
       slowFrames = 0;
@@ -184,42 +187,41 @@ async function boot(): Promise<void> {
     slowTime += dt;
     slowFrames += 1;
     if (slowTime < 1.5 || slowFrames < 6) return;
-    const avg = slowTime / slowFrames;
+    const avgMs = (slowTime / slowFrames) * 1000;
     slowTime = 0;
     slowFrames = 0;
-    if (avg < 0.03) return;
-    if (settings.quality === 'low') {
-      autoQuality = false;
+    if (avgMs < 30) return;
+    if (settings.quality === 'high' || settings.quality === 'medium') {
+      const next: Quality = settings.quality === 'high' ? 'medium' : 'low';
+      settings.quality = next;
+      saveSettings(settings);
+      applyQuality();
+      hud.notice(`GRAPHICS LOWERED TO ${next.toUpperCase()} FOR SMOOTHER PLAY`);
       return;
     }
-    const next: Quality = settings.quality === 'high' ? 'medium' : 'low';
-    settings.quality = next;
-    saveSettings(settings);
-    applyQuality();
-    hud.notice(`GRAPHICS LOWERED TO ${next.toUpperCase()} FOR SMOOTHER PLAY`);
-    void frameMs;
+    // Already on Low: trim the render resolution step by step, then stop.
+    if (renderScale > 0.68) {
+      renderScale = Math.max(0.68, renderScale - 0.14);
+      resize();
+    } else {
+      autoQuality = false;
+    }
+    void dtMs;
   }
 
   /** (Re)build a bike for every grid slot with its rider's colour. */
   function syncBikesToRacers(): void {
     for (const r of race.racers) {
       const existing = bikes[r.slot];
-      if (existing && existing.isGlb === (bikeAssets !== null) && bikeColors[r.slot] === r.color) continue;
+      if (existing && bikeColors[r.slot] === r.color) continue;
       if (existing) scene.remove(existing.root);
-      const bike = new BikeModel({ color: r.color, assets: bikeAssets });
+      const bike = new BikeModel({ color: r.color });
       scene.add(bike.root);
       bikes[r.slot] = bike;
       bikeColors[r.slot] = r.color;
     }
-  }
-
-  void loadBikeAssets().then((assets) => {
-    if (!assets) return;
-    bikeAssets = assets;
-    syncBikesToRacers();
     for (const r of race.racers) bikes[r.slot]?.update(r.sim.state, 0, r.y);
-    warmShaders();
-  });
+  }
 
   function showMenu(): void {
     state = 'menu';
@@ -229,6 +231,7 @@ async function boot(): Promise<void> {
     audio.fadeOut();
     input.releaseAll();
     prevCrashed = new Map();
+    effects.reset();
     syncBikesToRacers();
   }
 
@@ -245,6 +248,7 @@ async function boot(): Promise<void> {
     hud.show(true);
     rig.cut();
     input.releaseAll();
+    effects.reset();
     syncBikesToRacers();
   }
 
@@ -312,7 +316,7 @@ async function boot(): Promise<void> {
     }
 
     // --- Sim ----------------------------------------------------------------------
-    const command = state === 'racing' ? pressed.bike : NEUTRAL_INPUT;
+    const command = state === 'racing' ? applyRiderAids(pressed.bike, race.player.sim.state) : NEUTRAL_INPUT;
     if (state === 'countdown') {
       stepSim(dt, NEUTRAL_INPUT);
       const n = Math.max(1, Math.ceil(race.countdown));
@@ -387,6 +391,7 @@ async function boot(): Promise<void> {
     if (state === 'countdown' || state === 'racing' || state === 'paused') hud.update(race, dt);
     audio.update(playerState, race.player.sim.speedKmh, state === 'countdown' || state === 'racing');
 
+    if (state !== 'menu' && state !== 'paused') effects.update(dt, race.racers, rig.camera);
     watchdog(dt * 1000, dt);
     renderFrame();
 
@@ -415,9 +420,7 @@ async function boot(): Promise<void> {
       input,
       walls,
       bikes,
-      get assetsReady(): boolean {
-        return bikeAssets !== null;
-      },
+      effects,
       /** Dev only: pin the camera to a fixed point (for close-up screenshots). */
       lookFrom(px: number, py: number, pz: number, tx: number, ty: number, tz: number, fov?: number): void {
         freeCam = true;
@@ -441,12 +444,13 @@ async function boot(): Promise<void> {
       resumeRace,
       advance(seconds: number, command: BikeInput = NEUTRAL_INPUT): void {
         const steps = Math.round(seconds / FIXED_STEP);
+        const aid = applyRiderAids(command, race.player.sim.state);
         for (let i = 0; i < steps; i++) {
           if (state === 'countdown') {
             race.step(FIXED_STEP, NEUTRAL_INPUT, walls);
             if (race.phase === 'racing') state = 'racing';
           } else {
-            race.step(FIXED_STEP, command, walls);
+            race.step(FIXED_STEP, aid, walls);
           }
         }
         lastTime = performance.now();
@@ -499,6 +503,9 @@ async function boot(): Promise<void> {
       },
       get autoQuality(): boolean {
         return autoQuality;
+      },
+      get renderScale(): number {
+        return renderScale;
       },
     };
     (window as unknown as { __REDLINE__: typeof dev }).__REDLINE__ = dev;

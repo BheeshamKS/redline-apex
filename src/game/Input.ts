@@ -166,9 +166,11 @@ export class InputManager {
 
   poll(): InputFrame {
     const held = (...codes: string[]): boolean => codes.some((c) => this.down.has(c));
+    const brakeKey = held('KeyS', 'ArrowDown');
     let throttle = held('KeyW', 'ArrowUp') ? 1 : 0;
-    let frontBrake = held('KeyS', 'ArrowDown') ? 1 : 0;
-    let rearBrake = held('Space') ? 1 : 0;
+    let frontBrake = brakeKey ? 1 : 0;
+    // S is the main brake: full front plus a light rear share for stability.
+    let rearBrake = held('Space') ? 1 : brakeKey ? 0.15 : 0;
     let steer = (held('KeyD', 'ArrowRight') ? 1 : 0) - (held('KeyA', 'ArrowLeft') ? 1 : 0);
     let boost = held('ShiftLeft', 'ShiftRight');
 
@@ -179,6 +181,7 @@ export class InputManager {
     if (this.touch.brake) {
       throttle = 0;
       frontBrake = Math.max(frontBrake, 1);
+      rearBrake = Math.max(rearBrake, 0.15);
     }
     if (this.touch.boost) boost = true;
 
